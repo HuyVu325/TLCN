@@ -1,0 +1,31 @@
+# =====================================================================
+# LUẬT PHÁT HIỆN TẤN CÔNG DDoS / DoS
+# - Nhóm (category): ddos
+# - Dải SID: 1000001 - 1000999
+#
+# GHI CHÚ (cú pháp Snort 3):
+#   - "detection_filter:track by_dst,count N,seconds M" = khi có >= N gói
+#     khớp trong M giây tới cùng một đích thì mới sinh cảnh báo (chống ngập log).
+#   - "flags:S" = gói CHỈ bật cờ SYN (đúng dạng gói SYN flood).
+#     "flags:*R" = gói có bật cờ RST (bất kể cờ khác).
+#   Các ngưỡng count/seconds PHẢI hiệu chỉnh lại theo traffic benign (tuning).
+# =====================================================================
+
+# SYN flood: rất nhiều gói SYN (không kèm ACK) dồn tới cùng một đích
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"[DDoS] TCP SYN flood"; flags:S; detection_filter:track by_dst,count 100,seconds 5; classtype:attempted-dos; metadata:category ddos; sid:1000001; rev:1;)
+
+# RST flood: rất nhiều gói TCP có cờ RST
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"[DDoS] TCP RST flood"; flags:*R; detection_filter:track by_dst,count 100,seconds 5; classtype:attempted-dos; metadata:category ddos; sid:1000002; rev:1;)
+
+# ICMP echo flood (ping flood): nhiều gói ICMP type 8 (echo request)
+alert icmp $EXTERNAL_NET any -> $HOME_NET any (msg:"[DDoS] ICMP echo flood"; itype:8; detection_filter:track by_dst,count 100,seconds 5; classtype:attempted-dos; metadata:category ddos; sid:1000003; rev:1;)
+
+# UDP flood tổng quát
+alert udp $EXTERNAL_NET any -> $HOME_NET any (msg:"[DDoS] UDP flood"; detection_filter:track by_dst,count 100,seconds 5; classtype:attempted-dos; metadata:category ddos; sid:1000004; rev:1;)
+
+# DNS amplification: phản hồi DNS lớn (>512 byte) từ server ngoài (cổng 53)
+alert udp $EXTERNAL_NET 53 -> $HOME_NET any (msg:"[DDoS] DNS amplification - large response"; dsize:>512; classtype:attempted-dos; metadata:category ddos; sid:1000005; rev:1;)
+
+# HTTP GET flood: một nguồn gửi dồn dập nhiều request GET
+# (http_method là sticky buffer -> phải đứng TRƯỚC content)
+alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"[DDoS] HTTP GET flood"; flow:to_server,established; http_method; content:"GET"; detection_filter:track by_src,count 100,seconds 5; classtype:attempted-dos; metadata:category ddos; sid:1000006; rev:1;)

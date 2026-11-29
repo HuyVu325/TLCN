@@ -1,0 +1,153 @@
+---------------------------------------------------------------------------
+-- Snort 3 configuration - Hệ thống phát hiện xâm nhập Hybrid
+-- Nhánh Signature-based: Snort 3 (DDoS/DoS, Port Scan, Brute Force)
+--
+-- Dựa trên khung snort.lua chính thức của snort3. Chỉ thay đổi phần
+-- liên quan tới đồ án: biến mạng, vài inspector, rules và output JSON.
+---------------------------------------------------------------------------
+
+---------------------------------------------------------------------------
+-- 1. Biến mạng (phải đặt TRƯỚC khi include snort_defaults.lua)
+---------------------------------------------------------------------------
+-- Sơ đồ testbed (theo ảnh kiến trúc):
+--   Mạng   : 192.168.189.0/24   (router R3 ở giữa)
+--   Hacker : 192.168.189.139    (qua Net cloud)
+--   IDS    : 192.168.189.138    (máy chạy Snort + AI)
+--   Victim : 192.168.189.161    (máy nạn nhân, tài sản cần bảo vệ)
+--
+-- LƯU Ý: hacker (.139) và victim (.161) CÙNG dải /24, nên đặt
+-- EXTERNAL_NET = 'any' để rule "EXTERNAL_NET -> HOME_NET" vẫn bắt được
+-- traffic tấn công. Khi mạng phân đoạn thật thì đổi về '!$HOME_NET'.
+HOME_NET = '192.168.189.0/24'
+EXTERNAL_NET = 'any'
+
+-- Nạp các giá trị mặc định chính thức (biến, phân loại, wizard, ...)
+include 'snort_defaults.lua'
+
+-- Ghi đè đường dẫn rules tuyệt đối (mặc định '../rules' không phù hợp)
+RULE_PATH = '/usr/local/etc/snort/rules'
+default_variables.paths.RULE_PATH = RULE_PATH
+
+---------------------------------------------------------------------------
+-- 2. Inspectors
+---------------------------------------------------------------------------
+-- stream: tái hợp luồng TCP/IP/UDP/ICMP.
+-- require_3whs = -1: theo dõi cả phiên TCP midstream (cần để bắt scan).
+stream = { require_3whs = -1 }
+stream_ip = {}
+stream_icmp = {}
+stream_tcp =
+{
+    policy = 'bsd',
+    max_pdu = 16384,
+    reassemble_async = true
+}
+stream_udp = {}
+stream_user = {}
+stream_file = {}
+
+-- Chuẩn hóa gói tin (Snort 3.13: normalizer.tcp / normalizer.ip4)
+normalizer =
+{
+    tcp = { ips = true },
+    ip4 = {}
+}
+
+-- Bộ giải mã / chuẩn hóa giao thức ứng dụng
+http_inspect =
+{
+    request_depth = -1,
+    response_depth = -1,
+    unzip = true
+}
+http2_inspect = {}
+
+dns = {}
+ssl = {}
+ssh = {}
+ftp_server = default_ftp_server
+ftp_client = {}
+ftp_data = {}
+telnet = {}
+sip = {}
+rpc_decode = {}
+
+-- Nhận diện dịch vụ/ứng dụng (nuôi trường "service"/"app_id" trong alert)
+appid = {}
+
+-- Phát hiện quét cổng (cơ chế chính cho nhóm Port Scan)
+port_scan =
+{
+    watch_ip = '192.168.189.0/24',
+    protos = 'all',
+    scan_types = 'all',
+    include_midstream = false,
+    alert_all = false,
+    memcap = 10485760
+}
+
+---------------------------------------------------------------------------
+-- 3. Bindings (gán inspector theo service)
+---------------------------------------------------------------------------
+wizard = default_wizard
+
+binder =
+{
+    { when = { proto = 'udp', ports = '53', role = 'server' }, use = { type = 'dns' } },
+    { when = { proto = 'tcp', ports = '53', role = 'server' }, use = { type = 'dns' } },
+    { when = { proto = 'tcp', ports = '111', role = 'server' }, use = { type = 'rpc_decode' } },
+    { when = { service = 'dns' },       use = { type = 'dns' } },
+    { when = { service = 'ftp' },       use = { type = 'ftp_server' } },
+    { when = { service = 'ftp-data' },  use = { type = 'ftp_data' } },
+    { when = { service = 'http' },      use = { type = 'http_inspect' } },
+    { when = { service = 'http2' },     use = { type = 'http2_inspect' } },
+    { when = { service = 'ssh' },       use = { type = 'ssh' } },
+    { when = { service = 'sip' },       use = { type = 'sip' } },
+    { when = { service = 'ssl' },       use = { type = 'ssl' } },
+    { when = { service = 'sunrpc' },    use = { type = 'rpc_decode' } },
+    { when = { service = 'telnet' },    use = { type = 'telnet' } },
+    { use = { type = 'wizard' } }
+}
+
+---------------------------------------------------------------------------
+-- 4. Detection engine
+---------------------------------------------------------------------------
+references = default_references
+classifications = default_classifications
+
+ips =
+{
+    -- bật alert của decoder/inspector (gói tin lỗi, ...)
+    enable_builtin_rules = true,
+
+    variables = default_variables,
+    rules = [[
+        include $RULE_PATH/local.rules
+    ]]
+}
+
+---------------------------------------------------------------------------
+-- 5. Event queue
+---------------------------------------------------------------------------
+event_queue =
+{
+    max_queue = 8
+}
+
+---------------------------------------------------------------------------
+-- 6. Outputs / alerting
+---------------------------------------------------------------------------
+-- Log cảnh báo dạng text dễ đọc
+alert_fast =
+{
+    file = true
+}
+
+-- Log cảnh báo dạng JSON -> nguồn cho Alert Correlation / Elasticsearch.
+-- "class" = classtype; category suy ra từ SID (xem README).
+alert_json =
+{
+    file = true,
+    limit = 0,
+    fields = 'timestamp flowstart_time pkt_num proto pkt_gen pkt_len dir src_addr src_port dst_addr dst_port src_ap dst_ap rule action class sid gid rev priority msg service app_id'
+}

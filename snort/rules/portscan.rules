@@ -1,0 +1,27 @@
+# =====================================================================
+# LUẬT PHÁT HIỆN QUÉT CỔNG (PORT SCAN) - luật bổ trợ
+# - Nhóm (category): port-scan
+# - Dải SID: 1001001 - 1001999
+#
+# GHI CHÚ:
+#   Cơ chế phát hiện quét cổng CHÍNH là inspector "port_scan" (trong snort.lua),
+#   bắt các kiểu quét SYN/connect/ACK và quét nhiều cổng/nhiều host.
+#   Các luật dưới đây bắt thêm vài kiểu quét "tàng hình" (stealth scan):
+#     - FIN scan  (nmap -sF): gói CHỈ bật cờ FIN   -> flags:F
+#     - NULL scan (nmap -sN): không bật cờ nào     -> flags:0
+#
+#   KHÔNG viết luật riêng cho:
+#     - ACK scan (flags:A): mọi gói ACK thường đều khớp -> báo động giả cao.
+#       Inspector "port_scan" đảm nhiệm (dựa trên số cổng bị quét/thời gian).
+#     - XMAS scan (FIN+URG+PSH): Snort đã có built-in "(tcp) Nmap XMAS attack
+#       detected" (gid 116, sid 401) bắt ổn định. Gói XMAS midstream do stream
+#       inspector xử lý nên luật custom sẽ không tới được engine -> dùng built-in.
+#       (Ánh xạ built-in này sang category port-scan nằm trong config/category_map.json)
+# =====================================================================
+
+# Quét FIN: gói TCP chỉ có cờ FIN (đóng kết nối bình thường là FIN+ACK nên
+# gói FIN-only là bất thường -> ít báo động giả)
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"[PortScan] TCP FIN scan"; flags:F; classtype:attempted-recon; metadata:category port-scan; sid:1001001; rev:1;)
+
+# Quét NULL: gói TCP không bật cờ nào
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"[PortScan] TCP NULL scan"; flags:0; classtype:attempted-recon; metadata:category port-scan; sid:1001003; rev:1;)

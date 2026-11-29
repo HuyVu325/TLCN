@@ -1,0 +1,13 @@
+# =====================================================================
+# ĐIỂM VÀO (entry point) CHO CÁC LUẬT TỰ VIẾT CỦA ĐỒ ÁN HYBRID IDS
+#
+# Toàn bộ luật tự viết được include từ đây.
+# Dải SID quy ước:
+#   1000001 - 1000999 : DDoS / DoS
+#   1001001 - 1001999 : Quét cổng (Port Scan)
+#   1002001 - 1002999 : Brute Force
+# =====================================================================
+
+include $RULE_PATH/ddos.rules
+include $RULE_PATH/portscan.rules
+include $RULE_PATH/brute_force.rules

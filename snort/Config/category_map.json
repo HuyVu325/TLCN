@@ -1,0 +1,33 @@
+{
+  "_comment": "Ánh xạ SID/classtype -> category tấn công, dùng cho module Alert Correlation. Alert JSON của Snort có trường 'sid' (custom) và 'class' (classtype). Built-in alerts dùng khóa 'gid:sid'.",
+  "custom_sid_category": {
+    "1000001": "ddos",
+    "1000002": "ddos",
+    "1000003": "ddos",
+    "1000004": "ddos",
+    "1000005": "ddos",
+    "1000006": "ddos",
+    "1001001": "port-scan",
+    "1001003": "port-scan",
+    "1002001": "brute-force",
+    "1002002": "brute-force",
+    "1002003": "brute-force",
+    "1002004": "brute-force",
+    "1002005": "brute-force",
+    "1002006": "brute-force",
+    "1002007": "brute-force"
+  },
+  "builtin_gid_sid_category": {
+    "116:401": "port-scan",
+    "116:422": "port-scan",
+    "116:423": "port-scan"
+  },
+  "classtype_category": {
+    "Attempted Denial of Service": "ddos",
+    "Denial of Service": "ddos",
+    "Attempted Information Leak": "port-scan",
+    "Attempted Recon": "port-scan",
+    "Attempted Administrator Privilege Gain": "brute-force",
+    "Attempted User Privilege Gain": "brute-force"
+  }
+}
