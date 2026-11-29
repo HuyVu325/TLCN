@@ -16,14 +16,13 @@ snort/
 │   ├── ddos.rules             # SID 1000001 - 1000999 (6 rule)
 │   ├── portscan.rules         # SID 1001001 - 1001999 (2 rule bổ trợ)
 │   └── brute_force.rules      # SID 1002001 - 1002999 (7 rule)
-├── scripts/
-│   ├── install_snort3.sh      # build & cài Snort 3 từ source (Ubuntu 22.04)
-│   ├── run_snort_live.sh      # chạy live trên interface (SPAN/mirror)
-│   ├── run_snort_pcap.sh      # chạy offline trên file pcap
-│   ├── gen_test_pcap.py       # sinh pcap tấn công để test (không cần scapy)
-│   ├── verify_snort.sh        # kiểm chứng: nạp config + chạy thử + báo PASS/FAIL
-│   └── test_attacks.sh        # sinh traffic tấn công thật (hping3/nmap) trên testbed
-└── logs/                      # (rỗng, dành cho log phát triển)
+└── scripts/
+    ├── install_snort3.sh      # build & cài Snort 3 từ source (Ubuntu 22.04)
+    ├── run_snort_live.sh      # chạy live trên interface (SPAN/mirror)
+    ├── run_snort_pcap.sh      # chạy offline trên file pcap
+    ├── gen_test_pcap.py       # sinh pcap tấn công để test (không cần scapy)
+    ├── verify_snort.sh        # kiểm chứng: nạp config + chạy thử + báo PASS/FAIL
+    └── test_attacks.sh        # sinh traffic tấn công thật (hping3/nmap) trên testbed
 ```
 
 ## 1. Cài đặt
