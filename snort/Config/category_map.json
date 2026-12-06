@@ -18,8 +18,7 @@
     "1002007": "brute-force"
   },
   "builtin_gid_sid_category": {
-    "116:401": "port-scan",
-    "116:434": "port-scan"
+    "116:401": "port-scan"
   },
   "builtin_gid_category": {
     "122": "port-scan"

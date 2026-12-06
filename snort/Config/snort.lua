@@ -141,25 +141,38 @@ event_queue =
 ---------------------------------------------------------------------------
 event_filter =
 {
+    -- rule custom (gid 1): mỗi loại tối đa 1 cảnh báo / 60s
     { gid = 1, sid = 1000001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1000002, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1000003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1000004, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1000005, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
     { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
-    -- built-in (gid 116): giới hạn alert lặp theo từng gói
-    { gid = 116, sid = 434, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- ICMP ping Nmap
-    { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- Nmap XMAS
-    { gid = 116, sid = 423, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- TCP no SYN/ACK/RST
+    -- built-in GIỮ LẠI: XMAS (bộ bắt XMAS duy nhất) + inspector port_scan
+    { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- Nmap XMAS -> port-scan
+    { gid = 122, sid = 1,   type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- port_scan inspector
 }
 
--- 116:422 (TCP PDU missing ack) không đặc trưng cho tấn công nào, các rule riêng
--- đã bao phủ flood/scan -> tắt hẳn để không làm nhiễu dữ liệu Correlation
+-- Chặn các alert decoder/preprocessor (gid 116/119/129) chỉ là "tạp" do công cụ tấn
+-- công tạo gói dị thường, KHÔNG phải chữ ký tấn công. 3 nhóm đã được bắt đủ bởi rule
+-- custom (gid 1) + XMAS (116:401) + inspector port_scan (gid 122).
 suppress =
 {
-    { gid = 116, sid = 422 },
+    { gid = 116, sid = 6 },    -- IPv4 datagram length > captured length
+    { gid = 116, sid = 180 },  -- geneve: insufficient room
+    { gid = 116, sid = 408 },  -- IPv4 from 'current net' source
+    { gid = 116, sid = 414 },  -- IPv4 to broadcast dest
+    { gid = 116, sid = 422 },  -- TCP PDU missing ack
+    { gid = 116, sid = 423 },  -- TCP no SYN/ACK/RST (đã có FIN/NULL/XMAS)
+    { gid = 116, sid = 434 },  -- ICMP ping Nmap (ICMP flood đã có rule 1000003)
+    { gid = 116, sid = 446 },  -- TCP port 0 traffic
+    { gid = 116, sid = 447 },  -- UDP port 0 traffic
+    { gid = 119, sid = 260 },  -- http_inspect: body truncated
+    { gid = 129, sid = 1 },    -- stream_tcp: SYN on established
+    { gid = 129, sid = 3 },    -- stream_tcp: data on stream not accepting
+    { gid = 129, sid = 15 },   -- stream_tcp: reset outside window
 }
 
 ---------------------------------------------------------------------------
