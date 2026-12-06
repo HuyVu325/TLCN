@@ -23,28 +23,32 @@ snort/
 │   ├── portscan.rules          # SID 1001001, 1001003 (2 rule bổ trợ)
 │   └── brute_force.rules       # SID 1002001 - 1002007 (7 rule)
 └── scripts/
-    ├── setup.sh                # cài trọn gói (Snort + Elasticsearch + shipper)
-    ├── test_attacks.sh         # sinh traffic tấn công thật (hping3/nmap/hydra)
-    ├── reset_demo.sh           # chỉ dọn dữ liệu ES + log cũ trước demo
+    ├── setup.sh                # cài trọn gói trên IDS (Snort + Elasticsearch + shipper)
+    ├── setup_victim.sh         # bật dịch vụ FTP/HTTP/Telnet/RDP trên máy VICTIM
+    ├── test_attacks.sh         # sinh traffic tấn công thật trên máy HACKER (hping3/nmap/hydra)
+    ├── reset_demo.sh           # dọn dữ liệu ES + log cũ trước demo
     ├── wordlists/
     │   └── small.txt           # wordlist cho hydra (brute force demo)
     ├── ship_to_es.py           # đẩy alert_json.txt lên Elasticsearch
     └── ids-shipper.service     # systemd unit mẫu cho shipper
 ```
 
+Mỗi script chạy trên một máy khác nhau: `setup.sh` (IDS), `setup_victim.sh` (Victim),
+`test_attacks.sh` (Hacker).
+
 ## 1. Cài đặt Snort
 
 **Cài đặt** một lệnh cài hết Snort + Elasticsearch + shipper:
 ```bash
 cd snort
-sudo ./scripts/setup.sh
+sudo bash scripts/setup.sh
 ```
 Lưu ý: tổng có thể 20–40 phút.
 
-**Hoặc chỉ cài Snort** (nếu đã có Elasticsearch):
+**Hoặc chỉ cài Snort** (nếu đã có Elasticsearch riêng):
 ```bash
 cd snort
-sudo ./scripts/setup.sh --snort
+sudo bash scripts/setup.sh --snort
 ```
 
 Script build **libdaq** + **Snort 3** từ source, tạo user `snort`, copy config/rules vào
@@ -159,12 +163,23 @@ match trực tiếp dấu hiệu login failure/attempt.
 Hiện mới `include $RULE_PATH/local.rules` (15 rule custom + built-in). Có thể tải thêm
 **Snort Community / ET Open** rules để tăng độ phủ (không bắt buộc cho phạm vi 3 nhóm).
 
+**Giới hạn log built-in (gid 116).** Khi flood/scan, các alert decoder built-in của
+Snort (ICMP ping Nmap 116:434, XMAS 116:401, TCP no-flag 116:423, PDU missing-ack
+116:422) sinh ra *mỗi gói một alert* → ngập dữ liệu (demo đầu tiên: ~90k/91k alert là
+loại này). Đã xử lý trong `snort.lua`:
+- `event_filter` (type `limit`): mỗi sid chỉ 1 alert/60s — áp cho cả rule custom (ddos,
+  port-scan) và các built-in 116:434 / 116:401 / 116:423.
+- `suppress`: tắt hẳn 116:422 (không đặc trưng tấn công nào, đã có rule riêng bao phủ).
+- `category_map.json` map 116:434 và 116:401 → `port-scan`; gid 122 (inspector
+  `port_scan`) → `port-scan`.
+
 **Hạn chế đã biết (nêu trong báo cáo):**
-- SYN flood đặt ngưỡng 2000/5s để không lẫn với `nmap -sS` (~1024 gói). Nếu có công
-  cụ quét nhiều cổng hơn thì vẫn có thể lẫn — xử lý ở Correlation (có alert gid 122
-  cùng cặp src→dst thì gán lại category `port-scan`).
+- SYN flood đặt ngưỡng 2000/5s để không lẫn với `nmap -sS` (~1024 gói). Nếu quét nhiều
+  cổng hơn (`nmap -p-`, `-T5`) hoặc Victim bật firewall (nmap gửi lại gói) thì vẫn có
+  thể lẫn — xử lý ở Correlation (có alert gid 122 cùng cặp src→dst thì gán lại
+  category `port-scan`).
 - Rule SSH SYN (5 lần/60s) có thể báo nhầm với Ansible / git-over-SSH / scp.
-- `detection_filter` chỉ để bắt đầu báo; chống ngập log dùng `event_filter` (đã cấu hình).
+- `detection_filter` chỉ để bắt đầu báo; chống ngập log dùng `event_filter` / `suppress`.
 
 ## 5. Chạy
 
@@ -190,17 +205,31 @@ sudo tail -f /var/log/snort/alert_json.txt     # dạng JSON
 ```
 
 ### Sinh tấn công thật để test
+
+Để phủ **đủ 15 rule**, bật dịch vụ trên Victim trước, rồi tấn công từ Hacker:
+
 ```bash
-sudo apt-get install -y hping3 nmap hydra
-sudo ./scripts/test_attacks.sh 192.168.189.161   # chạy trên máy Hacker
+# Trên VICTIM (.161): bật FTP/HTTP/Telnet/RDP + tạo user mồi
+sudo bash scripts/setup_victim.sh
+
+# Trên HACKER (.139): tấn công toàn bộ (flood + quét cổng + brute force dịch vụ)
+sudo apt-get install -y hping3 nmap hydra apache2-utils
+sudo bash scripts/test_attacks.sh 192.168.189.161
+
+# Demo xong, tắt dịch vụ trên Victim (chúng là bề mặt tấn công thật)
+sudo bash scripts/setup_victim.sh --down
 ```
+
+`test_attacks.sh` chạy 13 bước: SYN/RST/ICMP/UDP/DNS/HTTP-GET flood → quét cổng
+(SYN/FIN/XMAS/NULL) → brute force SSH/FTP/HTTP(401+POST)/Telnet/RDP. User mồi `test`
+có mật khẩu **không nằm trong wordlist** nên hydra luôn thất bại (chỉ sinh alert).
 
 ## 6. Elasticsearch
 
 ### 6.1 Cài Elasticsearch
 
 ```bash
-sudo ./scripts/setup.sh --es
+sudo bash scripts/setup.sh --es
 ```
 
 Script (hàm `install_es`) sẽ: thêm repo Elastic 8.x, cài `elasticsearch`, đặt
@@ -248,7 +277,7 @@ curl -s "http://localhost:9200/ids-alerts-*/_search?pretty&size=1"
 ### 6.3 Chạy shipper như service
 
 ```bash
-sudo ./scripts/setup.sh --runtime         # cài shipper thành systemd service
+sudo bash scripts/setup.sh --runtime         # cài shipper thành systemd service
 sudo systemctl enable --now ids-shipper
 systemctl status ids-shipper --no-pager
 sudo journalctl -u ids-shipper -f
@@ -263,7 +292,7 @@ File này thuộc user `snort` quyền 600 nên service chạy `root` để đ�
 
 ```bash
 cd ~/tlcn/snort
-sudo ./scripts/reset_demo.sh
+sudo bash scripts/reset_demo.sh
 ```
 
 Script **chỉ dọn**: dừng Snort live cũ (nếu có), xoá index `ids-alerts-*`, xoá
@@ -283,16 +312,24 @@ sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
 - `-k none`: bỏ kiểm tra checksum.
 - Muốn chạy nền thêm `-D`.
 
-Trên **Hacker (.139)** — sinh tấn công thật (DDoS → quét cổng → brute force):
+Trên **Victim (.161)** — bật dịch vụ để phủ các rule FTP/HTTP/Telnet/RDP (1 lần):
 
 ```bash
-sudo ./scripts/test_attacks.sh 192.168.189.161
+sudo bash scripts/setup_victim.sh
+```
+
+Trên **Hacker (.139)** — sinh tấn công thật (flood → quét cổng → brute force dịch vụ):
+
+```bash
+sudo bash scripts/test_attacks.sh 192.168.189.161
 ```
 
 Alert ghi vào `/var/log/snort/alert_json.txt`, shipper tự đẩy lên ES. Xem alert thô:
 ```bash
 sudo tail -f /var/log/snort/alert_fast.txt
 ```
+
+Demo xong, tắt dịch vụ trên Victim: `sudo bash scripts/setup_victim.sh --down`.
 
 ### 7.3 Đẩy alert lên Elasticsearch (tự động)
 
@@ -312,10 +349,15 @@ curl -s "http://localhost:9200/ids-alerts-*/_count?pretty"
 curl -s "http://localhost:9200/ids-alerts-*/_search?pretty&size=3"
 curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
 {"size":0,"aggs":{"theo_nhom":{"terms":{"field":"category"}}}}' | python3 -m json.tool
+
+# đếm theo từng rule (sid) — kiểm tra đủ 15 rule đã báo
+curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
+{"size":0,"aggs":{"theo_sid":{"terms":{"field":"sid","size":30}}}}' | python3 -m json.tool
 ```
 
-Kết quả mong đợi: thấy 3 nhóm `ddos` / `port-scan` / `brute-force`, mỗi document có đủ
-5-tuple + `category`. Nếu có Kibana, mở `http://<ip-ids>:5601` xem dashboard.
+Kết quả mong đợi: thấy 3 nhóm `ddos` / `port-scan` / `brute-force`, hầu như không còn
+`unknown` (chỉ vài alert nền), mỗi document có đủ 5-tuple + `category`. Nếu có Kibana,
+mở `http://<ip-ids>:5601` xem dashboard.
 
 ## 8. Luồng tổng thể
 

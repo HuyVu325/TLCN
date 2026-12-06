@@ -149,6 +149,17 @@ event_filter =
     { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
+    -- built-in (gid 116): giới hạn alert lặp theo từng gói
+    { gid = 116, sid = 434, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- ICMP ping Nmap
+    { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- Nmap XMAS
+    { gid = 116, sid = 423, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- TCP no SYN/ACK/RST
+}
+
+-- 116:422 (TCP PDU missing ack) không đặc trưng cho tấn công nào, các rule riêng
+-- đã bao phủ flood/scan -> tắt hẳn để không làm nhiễu dữ liệu Correlation
+suppress =
+{
+    { gid = 116, sid = 422 },
 }
 
 ---------------------------------------------------------------------------
