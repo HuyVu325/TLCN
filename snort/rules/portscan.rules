@@ -4,19 +4,16 @@
 # - Dải SID: 1001001 - 1001999
 #
 # GHI CHÚ:
-#   Cơ chế phát hiện quét cổng CHÍNH là inspector "port_scan" (trong snort.lua),
-#   bắt các kiểu quét SYN/connect/ACK và quét nhiều cổng/nhiều host.
-#   Các luật dưới đây bắt thêm vài kiểu quét "tàng hình" (stealth scan):
-#     - FIN scan  (nmap -sF): gói CHỈ bật cờ FIN   -> flags:F
-#     - NULL scan (nmap -sN): không bật cờ nào     -> flags:0
-#
-#   KHÔNG viết luật riêng cho:
-#     - ACK scan (flags:A): mọi gói ACK thường đều khớp -> báo động giả cao.
-#       Inspector "port_scan" đảm nhiệm (dựa trên số cổng bị quét/thời gian).
-#     - XMAS scan (FIN+URG+PSH): Snort đã có built-in "(tcp) Nmap XMAS attack
-#       detected" (gid 116, sid 401) bắt ổn định. Gói XMAS midstream do stream
-#       inspector xử lý nên luật custom sẽ không tới được engine -> dùng built-in.
-#       (Ánh xạ built-in này sang category port-scan nằm trong config/category_map.json)
+#   - Cơ chế chính là inspector "port_scan" (snort.lua): bắt SYN/connect/ACK và
+#     quét nhiều cổng/nhiều host. Alert của inspector có gid 122, đã được map sang
+#     category "port-scan" trong config/category_map.json.
+#   - Rule dưới đây bắt thêm FIN/NULL scan (cờ đặc biệt).
+#   - KHÔNG viết rule ACK scan (flags:A) vì mọi gói ACK thường đều khớp -> báo
+#     động giả cao; để inspector port_scan đảm nhiệm.
+#   - XMAS scan (FIN+URG+PSH) đã có built-in "(tcp) Nmap XMAS attack detected"
+#     (gid 116, sid 401) bắt ổn định -> dùng built-in, không cần rule custom.
+#   - Các rule này báo trên MỖI gói khớp nên 1 lần quét có thể sinh nhiều alert;
+#     muốn giảm log, thêm event_filter (type limit) trong snort.lua.
 # =====================================================================
 
 # Quét FIN: gói TCP chỉ có cờ FIN (đóng kết nối bình thường là FIN+ACK nên

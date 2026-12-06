@@ -3,31 +3,31 @@
 # - Nhóm (category): brute-force
 # - Dải SID: 1002001 - 1002999
 #
-# GHI CHÚ (cú pháp Snort 3):
-#   - SSH/RDP mã hóa nội dung -> dùng detection_filter đếm TỐC ĐỘ kết nối.
-#   - FTP/HTTP/Telnet là giao thức rõ -> so khớp dấu hiệu đăng nhập.
-#   - "content:\"...\", nocase" : nocase phải gắn bằng DẤU PHẨY sau content.
-#   - Các sticky buffer (http_method, http_uri, http_stat_code) phải đứng
-#     TRƯỚC content tương ứng.
+# GHI CHÚ:
+#   - detection_filter đếm SỐ LẦN khớp rule trong cửa sổ thời gian; nên rule phải
+#     khớp ~1 lần mỗi lần đăng nhập/kết nối (không khớp mọi gói của phiên).
+#   - SSH: khớp banner "SSH-" do client gửi (1 lần/kết nối).
+#   - RDP: khớp X.224 Connection Request (TPKT |03 00| + code |E0| tại offset 5).
+#   - Telnet/FTP: server gửi thông báo lỗi đăng nhập (đúng chiều from_server).
 # =====================================================================
 
-# SSH brute force: nhiều kết nối đã thiết lập tới cổng SSH trong thời gian ngắn
-alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH connection flood"; flow:to_server,established; detection_filter:track by_src,count 30,seconds 30; classtype:attempted-admin; metadata:category brute-force; sid:1002001; rev:1;)
+# SSH brute force: nhiều lần bắt tay SSH (banner "SSH-" do client gửi) từ cùng 1 nguồn
+alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH brute force"; flow:to_server,established; content:"SSH-", depth 4; detection_filter:track by_src,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002001; rev:2;)
 
-# SSH brute force: nhiều gói SYN tới SSH (bắt cả các lần bắt tay thất bại)
-alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH brute force attempt"; flags:S; detection_filter:track by_src,count 30,seconds 30; classtype:attempted-admin; metadata:category brute-force; sid:1002002; rev:1;)
+# SSH: nhiều gói SYN tới cổng 22 (bắt cả khi bắt tay thất bại)
+alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH SYN flood"; flags:S; detection_filter:track by_src,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002002; rev:2;)
 
-# FTP đăng nhập thất bại: server trả mã "530" (Login incorrect)
-alert tcp $HOME_NET 21 -> $EXTERNAL_NET any (msg:"[BruteForce] FTP login failure"; flow:from_server,established; content:"530", nocase; classtype:attempted-admin; metadata:category brute-force; sid:1002003; rev:1;)
+# FTP đăng nhập thất bại: server trả mã "530" ở đầu dòng (530 Login incorrect)
+alert tcp $HOME_NET 21 -> $EXTERNAL_NET any (msg:"[BruteForce] FTP login failure"; flow:from_server,established; content:"530 ", depth 4; detection_filter:track by_dst,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002003; rev:2;)
 
-# HTTP gửi POST tới đường dẫn đăng nhập (credential stuffing / dò mật khẩu)
-alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"[BruteForce] HTTP login POST attempt"; flow:to_server,established; http_method; content:"POST"; http_uri; content:"login", nocase; classtype:attempted-admin; metadata:category brute-force; sid:1002004; rev:1;)
+# HTTP gửi POST tới đường dẫn đăng nhập (credential stuffing)
+alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"[BruteForce] HTTP login POST attempt"; flow:to_server,established; http_method; content:"POST"; http_uri; content:"login", nocase; detection_filter:track by_src,count 10,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002004; rev:2;)
 
-# HTTP xác thực thất bại: server trả mã "401" (Unauthorized)
-alert tcp $HOME_NET $HTTP_PORTS -> $EXTERNAL_NET any (msg:"[BruteForce] HTTP auth failure"; flow:from_server,established; http_stat_code; content:"401"; classtype:attempted-admin; metadata:category brute-force; sid:1002005; rev:1;)
+# HTTP xác thực thất bại: server trả "401" nhiều lần tới cùng client
+alert tcp $HOME_NET $HTTP_PORTS -> $EXTERNAL_NET any (msg:"[BruteForce] HTTP auth failure"; flow:from_server,established; http_stat_code; content:"401"; detection_filter:track by_dst,count 10,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002005; rev:2;)
 
-# Telnet: xuất hiện nỗ lực đăng nhập
-alert tcp $EXTERNAL_NET any -> $HOME_NET 23 (msg:"[BruteForce] Telnet login attempt"; flow:to_server,established; content:"login", nocase; classtype:attempted-admin; metadata:category brute-force; sid:1002006; rev:1;)
+# Telnet: server gửi "Login incorrect" (đúng chiều từ server)
+alert tcp $HOME_NET 23 -> $EXTERNAL_NET any (msg:"[BruteForce] Telnet login failure"; flow:from_server,established; content:"Login incorrect", nocase; detection_filter:track by_dst,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002006; rev:2;)
 
-# RDP brute force: nhiều kết nối tới RDP (3389) trong thời gian ngắn
-alert tcp $EXTERNAL_NET any -> $HOME_NET 3389 (msg:"[BruteForce] RDP connection flood"; flow:to_server,established; detection_filter:track by_src,count 30,seconds 30; classtype:attempted-admin; metadata:category brute-force; sid:1002007; rev:1;)
+# RDP brute force: nhiều X.224 Connection Request (TPKT 03 00 + code 0xE0 tại offset 5)
+alert tcp $EXTERNAL_NET any -> $HOME_NET 3389 (msg:"[BruteForce] RDP connection flood"; flow:to_server,established; content:"|03 00|", depth 2; content:"|e0|", offset 5, depth 1; detection_filter:track by_src,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002007; rev:3;)

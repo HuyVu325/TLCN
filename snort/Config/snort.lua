@@ -135,6 +135,23 @@ event_queue =
 }
 
 ---------------------------------------------------------------------------
+-- 5b. Giới hạn số cảnh báo (chống ngập log khi flood/quét cổng)
+-- detection_filter chỉ để bắt đầu báo; event_filter mới là cái giới hạn log.
+-- Mỗi sid: tối đa 1 cảnh báo / 60s cho mỗi đích (theo dõi by_dst).
+---------------------------------------------------------------------------
+event_filter =
+{
+    { gid = 1, sid = 1000001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000002, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000004, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000005, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
+}
+
+---------------------------------------------------------------------------
 -- 6. Outputs / alerting
 ---------------------------------------------------------------------------
 -- Log cảnh báo dạng text dễ đọc
@@ -144,10 +161,11 @@ alert_fast =
 }
 
 -- Log cảnh báo dạng JSON -> nguồn cho Alert Correlation / Elasticsearch.
--- "class" = classtype; category suy ra từ SID (xem README).
+-- 'seconds' = epoch (dùng làm @timestamp cho đối chiếu theo thời gian);
+-- 'class' = classtype.
 alert_json =
 {
     file = true,
     limit = 0,
-    fields = 'timestamp flowstart_time pkt_num proto pkt_gen pkt_len dir src_addr src_port dst_addr dst_port src_ap dst_ap rule action class sid gid rev priority msg service app_id'
+    fields = 'timestamp seconds flowstart_time pkt_num proto pkt_gen pkt_len dir src_addr src_port dst_addr dst_port src_ap dst_ap rule action class sid gid rev priority msg service app_id'
 }

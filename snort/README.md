@@ -23,37 +23,28 @@ snort/
 │   ├── portscan.rules          # SID 1001001, 1001003 (2 rule bổ trợ)
 │   └── brute_force.rules       # SID 1002001 - 1002007 (7 rule)
 └── scripts/
-    ├── install_snort3.sh       # build & cài Snort 3 từ source (Ubuntu 22.04)
-    ├── run_snort_live.sh       # chạy live trên interface (SPAN/mirror)
-    ├── run_snort_pcap.sh       # chạy offline trên file pcap
-    ├── gen_test_pcap.py        # sinh pcap tấn công để test (không cần scapy)
-    ├── verify_snort.sh         # kiểm chứng config + rule, báo PASS/FAIL từng SID
-    ├── test_attacks.sh         # sinh traffic tấn công thật (hping3/nmap) trên testbed
+    ├── setup.sh                # cài trọn gói (Snort + Elasticsearch + shipper)
+    ├── test_attacks.sh         # sinh traffic tấn công thật (hping3/nmap/hydra)
+    ├── reset_demo.sh           # chỉ dọn dữ liệu ES + log cũ trước demo
+    ├── wordlists/
+    │   └── small.txt           # wordlist cho hydra (brute force demo)
     ├── ship_to_es.py           # đẩy alert_json.txt lên Elasticsearch
-    ├── install_runtime.sh      # cài shipper ra /opt/hybrid-ids (tách khỏi source)
     └── ids-shipper.service     # systemd unit mẫu cho shipper
-```
-
-## Nguyên tắc source và runtime
-
-Thư mục `tlcn/snort/` chỉ chứa source (để push GitHub). Khi chạy:
-
-- Snort dùng config/rules ở `/usr/local/etc/snort/`, ghi log ở `/var/log/snort/`.
-- Shipper được cài sang `/opt/hybrid-ids/`, chạy dưới systemd (`ids-shipper`).
-- Elasticsearch dữ liệu ở `/var/lib/elasticsearch`.
-
-Vì runtime là **bản copy**, sửa code trong repo không tự cập nhật. Khi cập nhật:
-
-```bash
-sudo bash scripts/install_runtime.sh   # copy lại sang /opt
-sudo systemctl restart ids-shipper
 ```
 
 ## 1. Cài đặt Snort
 
+**Cài đặt** một lệnh cài hết Snort + Elasticsearch + shipper:
 ```bash
 cd snort
-./scripts/install_snort3.sh
+sudo ./scripts/setup.sh
+```
+Lưu ý: tổng có thể 20–40 phút.
+
+**Hoặc chỉ cài Snort** (nếu đã có Elasticsearch):
+```bash
+cd snort
+sudo ./scripts/setup.sh --snort
 ```
 
 Script build **libdaq** + **Snort 3** từ source, tạo user `snort`, copy config/rules vào
@@ -110,7 +101,7 @@ phân đoạn thật thì đổi thành `EXTERNAL_NET = '!$HOME_NET'`.
                           +----+----+
                                | e1/1
                           +----+----+
-                          | Router  |
+                          | Switch  |
                           |   R3    |
                           +--+---+--+
                     e0/0     |   |    e0/2
@@ -118,7 +109,7 @@ phân đoạn thật thì đổi thành `EXTERNAL_NET = '!$HOME_NET'`.
                   |                          |
             +-----+------+            +------+------+
             |  IDS       |  .138      |  Victim     |  .161
-            | Snort + AI |            | (bị tấn công)|
+            | Snort + AI |            |(bị tấn công)|
             +------------+            +-------------+
                   Mạng: 192.168.189.0/24
 ```
@@ -165,137 +156,87 @@ amplification, HTTP GET flood. Dùng `detection_filter` để phát hiện theo 
 **Brute Force (7 rule):** SSH/RDP dùng rate-based (payload mã hóa); FTP/HTTP/Telnet
 match trực tiếp dấu hiệu login failure/attempt.
 
-Một số điểm khác Snort 2 cần lưu ý khi viết rule:
-- `threshold` bị bỏ → dùng `detection_filter:track by_src|by_dst,count N,seconds M;`
-- `flags`: `flags:S` = chỉ SYN; NULL scan = `flags:0`; modifier `*`/`+`/`!` đứng đầu.
-- `nocase` phải gắn bằng dấu phẩy vào content: `content:"530", nocase;`
-- Sticky buffer đứng trước content: `http_method; content:"POST";`
-- `port_scan`: dùng `protos`, `scan_types`, `alert_all` (không có `sense_level`).
+Hiện mới `include $RULE_PATH/local.rules` (15 rule custom + built-in). Có thể tải thêm
+**Snort Community / ET Open** rules để tăng độ phủ (không bắt buộc cho phạm vi 3 nhóm).
 
-## 5. Chạy và kiểm chứng
+**Hạn chế đã biết (nêu trong báo cáo):**
+- SYN flood đặt ngưỡng 2000/5s để không lẫn với `nmap -sS` (~1024 gói). Nếu có công
+  cụ quét nhiều cổng hơn thì vẫn có thể lẫn — xử lý ở Correlation (có alert gid 122
+  cùng cặp src→dst thì gán lại category `port-scan`).
+- Rule SSH SYN (5 lần/60s) có thể báo nhầm với Ansible / git-over-SSH / scp.
+- `detection_filter` chỉ để bắt đầu báo; chống ngập log dùng `event_filter` (đã cấu hình).
 
-### Kiểm chứng tự động
+## 5. Chạy
+
+### Kiểm tra cấu hình
+
 ```bash
-./scripts/verify_snort.sh
+sudo snort -c /usr/local/etc/snort/snort.lua -T
 ```
-Sinh pcap tấn công (DDoS/scan/brute force, có cả phiên TCP đầy đủ), nạp config, chạy
-Snort, báo PASS/FAIL từng SID. Kết quả: **15/15 rule PASS**.
+Kỳ vọng: `Snort successfully validated the configuration (with 0 warnings)`.
 
 ### Chạy live trên cổng SPAN
 ```bash
-ip -br link                          # tìm tên card nối Et0/3, ví dụ ens4
-sudo tcpdump -ni ens4 -c 20          # xác nhận có traffic .139 <-> .161
 sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
 ```
 Nên có `-k none` (bỏ kiểm tra checksum) vì traffic qua mirror hay bị lỗi checksum do
 offload → tránh bị bỏ gói. Muốn chạy nền thì thêm `-D`; dừng bằng
-`sudo snort -c /usr/local/etc/snort/snort.lua --dirty-pig`.
-
-### Replay pcap
-```bash
-./scripts/run_snort_pcap.sh capture.pcap
-# hoặc
-snort -c /usr/local/etc/snort/snort.lua -r file.pcap -l /tmp/snortlog -k none
-```
+`sudo pkill -INT -x snort`.
 
 ### Xem cảnh báo
 ```bash
-tail -f /var/log/snort/alert_fast.txt     # dạng dễ đọc
-tail -f /var/log/snort/alert_json.txt     # dạng JSON
+sudo tail -f /var/log/snort/alert_fast.txt     # dạng dễ đọc
+sudo tail -f /var/log/snort/alert_json.txt     # dạng JSON
 ```
 
-### Sinh tấn công thật để test (tuỳ chọn)
+### Sinh tấn công thật để test
 ```bash
 sudo apt-get install -y hping3 nmap hydra
 sudo ./scripts/test_attacks.sh 192.168.189.161   # chạy trên máy Hacker
 ```
 
-## 6. Tuning (giảm báo động giả)
+## 6. Elasticsearch
 
-Các ngưỡng `detection_filter` (count/seconds) trong rules là giá trị khởi tạo, phải
-hiệu chỉnh dựa trên traffic bình thường (Nội dung 1):
-1. Thu traffic benign trong testbed.
-2. Replay qua Snort, xem `alert_fast.txt`.
-3. Tăng `count`/`seconds` cho rule gây false positive tới khi hết alert trên benign.
-
-Suppress tạm trong `snort.lua` nếu cần:
-```lua
-suppress = { { gid = 1, sid = 1000004 } }  -- ví dụ tắt 1 rule
-```
-
-## 7. Elasticsearch
-
-### 7.1 Cài Elasticsearch (Ubuntu 22.04)
+### 6.1 Cài Elasticsearch
 
 ```bash
-# thêm repo chính thức
-sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
-curl -fsSL https://artifacts.elastic.co/GPG-KEY-elasticsearch \
-  | sudo gpg --dearmor -o /usr/share/keyrings/elastic.gpg
-echo "deb [signed-by=/usr/share/keyrings/elastic.gpg] https://artifacts.elastic.co/packages/8.x/apt stable main" \
-  | sudo tee /etc/apt/sources.list.d/elastic-8.x.list
-sudo apt-get update
-sudo apt-get install -y elasticsearch
+sudo ./scripts/setup.sh --es
+```
 
-# bắt buộc khi chạy single-node với network.host khác localhost
-sudo sysctl -w vm.max_map_count=262144
-echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-elasticsearch.conf
+Script (hàm `install_es`) sẽ: thêm repo Elastic 8.x, cài `elasticsearch`, đặt
+`vm.max_map_count=262144`, ghi `/etc/elasticsearch/elasticsearch.yml` cho lab
+(single-node, `cluster.name: hybrid-ids`, tắt security, port 9200), đặt heap 1GB
+(`/etc/elasticsearch/jvm.options.d/heap.options` — giảm nếu VM ít RAM), rồi bật service.
 
-# config cho lab (tắt security; giữ path.data/path.logs)
-sudo tee /etc/elasticsearch/elasticsearch.yml >/dev/null <<'EOF'
-cluster.name: hybrid-ids
-node.name: ids-es
-path.data: /var/lib/elasticsearch
-path.logs: /var/log/elasticsearch
-network.host: 0.0.0.0
-http.port: 9200
-discovery.type: single-node
-xpack.security.enabled: false
-xpack.security.http.ssl.enabled: false
-xpack.security.transport.ssl.enabled: false
-EOF
-
-# heap 1GB (giảm nếu VM ít RAM)
-echo -e "-Xms1g\n-Xmx1g" | sudo tee /etc/elasticsearch/jvm.options.d/heap.options
-
-sudo mkdir -p /var/lib/elasticsearch /var/log/elasticsearch
-sudo chown -R elasticsearch:elasticsearch /var/lib/elasticsearch /var/log/elasticsearch
-sudo systemctl daemon-reload
-sudo systemctl enable --now elasticsearch
-
+Kiểm tra:
+```bash
 curl -s http://localhost:9200     # kỳ vọng có "You Know, for Search"
 ```
 
-Lỗi hay gặp: `max virtual memory areas ... too low` (chạy bước `sysctl`);
-`Duplicate field 'xpack.security.enabled'` (config có key trùng, ghi đè lại);
+Lỗi hay gặp: `max virtual memory areas ... too low` (chạy lại `sudo sysctl -w vm.max_map_count=262144`);
+`Duplicate field 'xpack.security.enabled'` (`elasticsearch.yml` có key trùng — chạy lại `setup.sh --es` để ghi đè);
 `Unable to create logs dir` (thiếu `path.data`/`path.logs`).
 
-### 7.2 Định dạng alert và shipper
+> **Bảo mật:** cấu hình do `setup.sh` ghi ra tắt security và `network.host: 0.0.0.0` — chỉ dùng trong
+> lab. Với mạng thật, nên bind ES vào `localhost` (hoặc card quản trị) để máy Hacker
+> không thể gọi `DELETE` xoá dấu vết, hoặc bật security + auth.
+
+### 6.2 Định dạng alert và shipper
 
 Mỗi dòng trong `alert_json.txt` là 1 document. Shipper làm giàu thêm `@timestamp`
-(lúc ingest, vì timestamp Snort thiếu năm), `source=snort`, `host`, `category`
+(lấy từ trường `seconds` = thời điểm sự kiện, đúng cho đối chiếu theo thời gian),
+`source=snort`, `host`, `category`
 (tra `config/category_map.json`), 5-tuple phẳng, rồi ghi vào index
 `ids-alerts-YYYY.MM.DD`.
 
-`scripts/ship_to_es.py` chỉ dùng thư viện chuẩn Python (không cần `requests`):
+`scripts/ship_to_es.py` chỉ dùng thư viện chuẩn Python (không cần `requests`). Chỉ cần
+tạo mapping **một lần**:
 
 ```bash
-# cài index template (1 lần)
 python3 scripts/ship_to_es.py --setup --es-url http://localhost:9200
-
-# đẩy toàn bộ file hiện có (backfill/test)
-python3 scripts/ship_to_es.py --file /var/log/snort/alert_json.txt --es-url http://localhost:9200
-
-# tail liên tục (alert mới tự đẩy)
-python3 scripts/ship_to_es.py --follow --es-url http://localhost:9200
-
-# tuỳ chọn: đọc từ đầu rồi theo dõi, dedupe 30s, ES có auth/TLS
-python3 scripts/ship_to_es.py --follow --from-start --dedupe-window 30 \
-        --es-url https://localhost:9200 --username elastic --password '***' --insecure
-
-# xem trước document (không gửi)
-python3 scripts/ship_to_es.py --file /var/log/snort/alert_json.txt --dry-run
 ```
+
+Việc đẩy alert tự động do service `ids-shipper`.
 
 Kiểm tra dữ liệu:
 ```bash
@@ -304,32 +245,83 @@ curl -s "http://localhost:9200/ids-alerts-*/_count?pretty"
 curl -s "http://localhost:9200/ids-alerts-*/_search?pretty&size=1"
 ```
 
-### 7.3 Chạy shipper như service (tự đẩy, không gõ lệnh lại)
+### 6.3 Chạy shipper như service
 
 ```bash
-sudo bash scripts/install_runtime.sh      # copy shipper sang /opt/hybrid-ids + cài unit
+sudo ./scripts/setup.sh --runtime         # cài shipper thành systemd service
 sudo systemctl enable --now ids-shipper
 systemctl status ids-shipper --no-pager
 sudo journalctl -u ids-shipper -f
 ```
 
-Service tail `/var/log/snort/alert_json.txt` bằng bản `/opt/hybrid-ids/scripts/ship_to_es.py`.
-`--follow` bắt đầu từ cuối file (chỉ alert mới); alert cũ đẩy 1 lần bằng `--file`.
-File `/var/log/snort/alert_json.txt` thuộc user `snort` quyền 600 nên service chạy
-`root` để đọc được.
+Service tail `/var/log/snort/alert_json.txt` và tự đẩy alert mới lên Elasticsearch.
+File này thuộc user `snort` quyền 600 nên service chạy `root` để đọc được.
 
-### 7.4 Kết quả đã kiểm chứng
+## 7. Demo
 
-- Snort nạp **687 rule** (15 custom + 672 built-in), bắt **475 alert** trên pcap test.
-- Shipper đẩy **475/475 document** vào `ids-alerts-2026.12.06`, lỗi 0.
-- Verify service: append 1 alert mới → `_count` tăng tức thì, document có đủ 5-tuple +
-  `category` → service tự đẩy hoạt động đúng.
+### 7.1 Dọn dữ liệu cũ (trên IDS)
+
+```bash
+cd ~/tlcn/snort
+sudo ./scripts/reset_demo.sh
+```
+
+Script **chỉ dọn**: dừng Snort live cũ (nếu có), xoá index `ids-alerts-*`, xoá
+log alert cũ, và đảm bảo `ids-shipper` đang chạy. Snort do bạn tự chạy ở bước sau.
+
+### 7.2 Chạy Snort live + tấn công từ máy Hacker
+
+Trên **IDS (.138)** — chạy Snort LIVE để bắt traffic từ cổng SPAN, ghi alert vào
+`/var/log/snort`:
+
+```bash
+sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
+```
+
+- `-i ens4`: card capture nối Et0/3 (xem tên bằng `ip -br link`).
+- `-l /var/log/snort`: thư mục ghi alert — **đúng thư mục shipper đang tail**.
+- `-k none`: bỏ kiểm tra checksum.
+- Muốn chạy nền thêm `-D`.
+
+Trên **Hacker (.139)** — sinh tấn công thật (DDoS → quét cổng → brute force):
+
+```bash
+sudo ./scripts/test_attacks.sh 192.168.189.161
+```
+
+Alert ghi vào `/var/log/snort/alert_json.txt`, shipper tự đẩy lên ES. Xem alert thô:
+```bash
+sudo tail -f /var/log/snort/alert_fast.txt
+```
+
+### 7.3 Đẩy alert lên Elasticsearch (tự động)
+
+`ids-shipper` đẩy alert lên ES tự động; chỉ cần tạo mapping một lần:
+```bash
+python3 scripts/ship_to_es.py --setup --es-url http://localhost:9200
+```
+Theo dõi nó đẩy realtime:
+```bash
+sudo journalctl -u ids-shipper -f        # thấy các dòng [ok] index N document
+```
+
+### 7.4 Kiểm tra kết quả trên Elasticsearch
+
+```bash
+curl -s "http://localhost:9200/ids-alerts-*/_count?pretty"
+curl -s "http://localhost:9200/ids-alerts-*/_search?pretty&size=3"
+curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
+{"size":0,"aggs":{"theo_nhom":{"terms":{"field":"category"}}}}' | python3 -m json.tool
+```
+
+Kết quả mong đợi: thấy 3 nhóm `ddos` / `port-scan` / `brute-force`, mỗi document có đủ
+5-tuple + `category`. Nếu có Kibana, mở `http://<ip-ids>:5601` xem dashboard.
 
 ## 8. Luồng tổng thể
 
 ```
 switch mirror (Et0/3) -> máy IDS
-  Snort 3            -> /var/log/snort/alert_json.txt -> ship_to_es.py -> Elasticsearch
+  Snort 3            -> /var/log/snort/alert_json.txt -> ship_to_es.py (ids-shipper) -> Elasticsearch
   tcpdump + CICFlowMeter + model ML -> alert ML -> Elasticsearch
   Elasticsearch -> worker đối chiếu (5-tuple + thời gian) -> Kibana
 ```

@@ -3,8 +3,8 @@
 
 Chức năng:
   - Đọc 1 lần (--file) hoặc tail liên tục (--follow [--from-start]).
-  - Làm giàu mỗi alert: @timestamp (lúc ingest), source=snort, host, category
-    (tra từ config/category_map.json theo sid / gid:sid / class), 5-tuple phẳng.
+  - Làm giàu mỗi alert: @timestamp lấy từ trường `seconds` (thời điểm sự kiện, kèm
+    micro giây), source=snort, host, category (tra theo sid / gid:sid / gid / class).
   - Bulk index vào index ids-alerts-YYYY.MM.DD qua Elasticsearch _bulk API.
   - --setup: cài index template (mapping) rồi thoát.
   - --dry-run: chỉ in document đã làm giàu, KHÔNG gửi.
@@ -24,6 +24,7 @@ Ví dụ:
 import argparse
 import json
 import os
+import signal
 import socket
 import ssl
 import sys
@@ -66,12 +67,14 @@ class CategoryMap:
     def __init__(self, path):
         self.sid = {}
         self.gid_sid = {}
+        self.gid = {}
         self.classtype = {}
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             self.sid = {str(k): v for k, v in data.get("custom_sid_category", {}).items()}
             self.gid_sid = {str(k): v for k, v in data.get("builtin_gid_sid_category", {}).items()}
+            self.gid = {str(k): v for k, v in data.get("builtin_gid_category", {}).items()}
             self.classtype = data.get("classtype_category", {})
         except FileNotFoundError:
             print(f"[warn] không thấy category map: {path}", file=sys.stderr)
@@ -84,16 +87,35 @@ class CategoryMap:
         key = f"{gid}:{sid}"
         if key in self.gid_sid:
             return self.gid_sid[key]
+        if str(gid) in self.gid:          # theo gid (vd: gid 122 = port_scan inspector)
+            return self.gid[str(gid)]
         cls = rec.get("class")
         if cls in self.classtype:
             return self.classtype[cls]
         return "unknown"
 
 
+def event_datetime(rec):
+    """Thời điểm sự kiện: 'seconds' (epoch) + micro giây lấy từ 'timestamp' nếu có."""
+    try:
+        base = int(rec.get("seconds"))
+    except (TypeError, ValueError):
+        return None
+    micro = 0
+    ts = rec.get("timestamp") or ""
+    if "." in ts:
+        frac = "".join(ch for ch in ts.rsplit(".", 1)[1] if ch.isdigit())[:6]
+        if frac:
+            micro = int(frac.ljust(6, "0"))
+    return datetime.fromtimestamp(base, tz=timezone.utc).replace(microsecond=micro)
+
+
 def enrich(rec, cmap, host):
     """Biến 1 record Snort thành document ES thống nhất."""
+    ev = event_datetime(rec)
+    ts = ev.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if ev else now_iso()
     return {
-        "@timestamp": now_iso(),
+        "@timestamp": ts,
         "source": "snort",
         "host": host,
         "category": cmap.lookup(rec),
@@ -110,6 +132,8 @@ def enrich(rec, cmap, host):
         "msg": rec.get("msg"),
         "action": rec.get("action"),
         "service": rec.get("service"),
+        "event_seconds": int(rec["seconds"]) if rec.get("seconds") not in (None, "") else None,
+        "flowstart_time": rec.get("flowstart_time"),
         "snort_timestamp": rec.get("timestamp"),
         "raw": rec,
     }
@@ -131,9 +155,12 @@ class Shipper:
         self.seen = {}            # dedupe key -> last ts
         self.sent = 0
         self.skipped = 0
+        self.committed = 0        # offset đã flush thành công (để resume an toàn)
 
-    def _index_name(self):
-        return f"{self.index_prefix}-{datetime.now(timezone.utc).strftime('%Y.%m.%d')}"
+    def _index_name(self, rec):
+        ev = event_datetime(rec)
+        d = (ev or datetime.now(timezone.utc)).strftime("%Y.%m.%d")
+        return f"{self.index_prefix}-{d}"
 
     def _dedupe_ok(self, rec):
         if self.dedupe_window <= 0:
@@ -164,13 +191,15 @@ class Shipper:
             print(json.dumps(doc, ensure_ascii=False))
             self.sent += 1
             return
-        self.buffer.append((self._index_name(), doc))
-        if len(self.buffer) >= self.batch_size:
-            self.flush()
+        self.buffer.append((self._index_name(rec), doc))
+
+    def full(self):
+        return len(self.buffer) >= self.batch_size
 
     def flush(self):
+        """Gửi buffer lên ES. Trả True nếu gửi xong (hoặc không có gì), False nếu lỗi."""
         if not self.buffer or self.dry_run:
-            return
+            return True
         lines = []
         for idx, doc in self.buffer:
             lines.append(json.dumps({"index": {"_index": idx}}))
@@ -183,7 +212,7 @@ class Shipper:
                                 auth=self.auth, insecure=self.insecure)
         except (urllib.error.URLError, socket.error) as e:
             print(f"[error] gửi bulk thất bại: {e}", file=sys.stderr)
-            return
+            return False
         n = len(self.buffer)
         self.sent += n
         self.buffer = []
@@ -195,6 +224,7 @@ class Shipper:
         except json.JSONDecodeError:
             pass
         print(f"[ok] index {n} document -> /_bulk (HTTP {status}, lỗi item: {errors})")
+        return True
 
 
 def setup_template(args):
@@ -239,36 +269,132 @@ def main():
                       dry_run=args.dry_run, dedupe_window=args.dedupe_window,
                       batch_size=args.batch_size)
 
+    if not args.follow:
+        try:
+            f = open(args.file, encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            print(f"[error] không thấy file: {args.file}", file=sys.stderr)
+            sys.exit(1)
+        try:
+            for line in f:
+                shipper.handle_line(line)
+            shipper.flush()
+        finally:
+            f.close()
+        print(f"[done] sent={shipper.sent} skipped={shipper.skipped}")
+        return
+
+    # ---- follow mode ----
+    # committed = offset đã flush thành công; chỉ lưu sau khi gửi xong để không mất alert.
+    state_path = "/var/lib/ids-shipper.state"
+    state = {}
     try:
-        f = open(args.file, encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        print(f"[error] không thấy file: {args.file}", file=sys.stderr)
-        sys.exit(1)
+        with open(state_path, encoding="utf-8") as sf:
+            state = json.load(sf)
+    except (OSError, ValueError):
+        state = {}
+
+    stop = {"flag": False}
+
+    def _on_term(signum, frame):
+        stop["flag"] = True
+
+    signal.signal(signal.SIGTERM, _on_term)   # systemctl restart gửi SIGTERM
+
+    f = None
+    inode = None
+    read_pos = 0        # vị trí đọc hiện tại (phát hiện truncate)
+    complete_off = 0    # offset cuối dòng hoàn chỉnh đã xử lý
+    pending = ""
+    shipper.committed = 0
+
+    def save_state():
+        try:
+            os.makedirs(os.path.dirname(state_path), exist_ok=True)
+            with open(state_path, "w", encoding="utf-8") as sf:
+                json.dump({"inode": inode, "offset": shipper.committed}, sf)
+        except OSError:
+            pass
+
+    def open_at(path, offset):
+        nonlocal f, inode, read_pos, complete_off, pending
+        f = open(path, encoding="utf-8", errors="replace")
+        f.seek(offset)
+        inode = os.stat(path).st_ino
+        read_pos = offset
+        complete_off = offset
+        pending = ""
+
+    def flush_and_commit():
+        # chỉ tiến committed khi gửi hết buffer thành công
+        if shipper.flush():
+            shipper.committed = complete_off
+            save_state()
+
+    if os.path.exists(args.file):
+        st = os.stat(args.file)
+        if (not args.from_start) and state.get("inode") == st.st_ino and state.get("offset", 0) <= st.st_size:
+            open_at(args.file, state["offset"])
+            shipper.committed = state["offset"]
+            print(f"[follow] resume offset {state['offset']}: {args.file}")
+        elif args.from_start:
+            open_at(args.file, 0)
+            print(f"[follow] đọc từ đầu: {args.file}")
+        else:
+            f = open(args.file, encoding="utf-8", errors="replace")
+            f.seek(0, os.SEEK_END)
+            inode = st.st_ino
+            read_pos = f.tell()
+            complete_off = read_pos
+            shipper.committed = complete_off
+            print(f"[follow] file đã có, đọc phần mới: {args.file}")
+    else:
+        print(f"[follow] chờ file xuất hiện: {args.file} (Ctrl+C để dừng)")
 
     try:
-        if not args.follow:
-            for line in f:
-                shipper.handle_line(line)
-            shipper.flush()
-            print(f"[done] sent={shipper.sent} skipped={shipper.skipped}")
-            return
-        # follow mode
-        if args.from_start:
-            for line in f:
-                shipper.handle_line(line)
-            shipper.flush()
-        f.seek(0, os.SEEK_END)
-        print(f"[follow] theo dõi {args.file} ... (Ctrl+C để dừng)")
-        while True:
-            line = f.readline()
-            if line:
-                shipper.handle_line(line)
-                shipper.flush()
-            else:
+        while not stop["flag"]:
+            if not os.path.exists(args.file):
+                if f:
+                    f.close()
+                    f = None
+                inode = None
+                read_pos = 0
+                complete_off = 0
+                pending = ""
+                shipper.committed = 0
                 time.sleep(0.5)
-                shipper.flush()
+                continue
+            st = os.stat(args.file)
+            if f is None:
+                shipper.committed = 0
+                open_at(args.file, 0)
+            elif st.st_ino != inode or st.st_size < read_pos:
+                # file bị xoá/tạo lại/truncate -> đọc lại từ đầu file mới
+                f.close()
+                shipper.committed = 0
+                open_at(args.file, 0)
+            chunk = f.readline()
+            read_pos = f.tell()
+            if chunk:
+                pending += chunk
+                if pending.endswith("\n"):
+                    shipper.handle_line(pending)   # chỉ xử lý dòng hoàn chỉnh
+                    pending = ""
+                    complete_off = read_pos
+                    if shipper.full():
+                        flush_and_commit()
+            else:
+                # hết dữ liệu hiện có: gửi nốt + lưu offset
+                flush_and_commit()
+                time.sleep(0.5)
     except KeyboardInterrupt:
-        shipper.flush()
+        pass
+    finally:
+        if f:
+            f.close()
+        if shipper.flush():
+            shipper.committed = complete_off
+        save_state()
         print(f"\n[done] sent={shipper.sent} skipped={shipper.skipped}")
 
 
