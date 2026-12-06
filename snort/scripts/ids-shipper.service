@@ -1,0 +1,15 @@
+[Unit]
+Description=Hybrid IDS - Snort alert shipper to Elasticsearch
+After=network-online.target elasticsearch.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Chạy bản ĐÃ CÀI ở /opt/hybrid-ids (không phụ thuộc thư mục source/git)
+ExecStart=/usr/bin/python3 /opt/hybrid-ids/scripts/ship_to_es.py --follow --file /var/log/snort/alert_json.txt --es-url http://localhost:9200
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

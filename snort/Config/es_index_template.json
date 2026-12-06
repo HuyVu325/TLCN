@@ -1,0 +1,36 @@
+{
+  "_name": "ids-alerts-template",
+  "index_patterns": ["ids-alerts-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "source": { "type": "keyword" },
+        "host": { "type": "keyword" },
+        "category": { "type": "keyword" },
+        "proto": { "type": "keyword" },
+        "src_ip": { "type": "ip" },
+        "dst_ip": { "type": "ip" },
+        "src_port": { "type": "integer" },
+        "dst_port": { "type": "integer" },
+        "sid": { "type": "integer" },
+        "gid": { "type": "integer" },
+        "rev": { "type": "integer" },
+        "priority": { "type": "integer" },
+        "classtype": { "type": "keyword" },
+        "msg": {
+          "type": "text",
+          "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } }
+        },
+        "action": { "type": "keyword" },
+        "service": { "type": "keyword" },
+        "snort_timestamp": { "type": "keyword" },
+        "raw": { "type": "object", "enabled": true }
+      }
+    }
+  }
+}
