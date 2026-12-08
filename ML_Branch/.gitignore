@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Raw data is never committed and never written by the pipeline
+data/cicids2017_relabel/raw/*
+data/testbed/raw/*
+
+# Generated data and artifacts
+data/processed/
+data/runtime/
+data/testbed/processed/
+reports/*.json
+reports/*.csv
+reports/*.png
+*.log
+data/runtime*/
+data/cicids2017_relabel/pcaps/
+*.pcap
+*.pcapng
+models.bak/
+data/runtime*/
+data/cicids2017_relabel/pcaps/
+*.pcap
+*.pcapng
+models.bak/

@@ -1,0 +1,225 @@
+# =============================================================================
+# Hybrid IDS — ML branch (Isolation Forest) configuration
+#
+# Secrets are NOT stored here: Elasticsearch credentials can be supplied via
+# ELASTICSEARCH_USERNAME / ELASTICSEARCH_PASSWORD / ELASTICSEARCH_API_KEY.
+# Paths are relative to this file unless absolute.
+# =============================================================================
+
+project:
+  name: hybrid-ids-ml
+  seed: 42
+
+paths:
+  raw_dir: data/cicids2017_relabel/raw
+  day_map: data/cicids2017_relabel/day_map.yaml
+  manifest: data/cicids2017_relabel/MANIFEST.sha256
+  processed_dir: data/processed
+  models_dir: models
+  reports_dir: reports
+  runtime_flows_dir: data/runtime/flows
+  runtime_pcap_dir: data/runtime/pcaps
+  train_pcap_dir: data/cicids2017_relabel/pcaps
+  train_flows_dir: data/processed/train_flows
+  train_flows_manifest: data/processed/train_flows_manifest.json
+  testbed_raw_dir: data/testbed/raw
+  testbed_processed_dir: data/testbed/processed
+  testbed_flows: data/testbed/raw/flows.csv
+  testbed_ground_truth: data/testbed/raw/ground_truth.csv
+  testbed_split: data/testbed/processed/benign_split.json
+  testbed_calibrate_flows: data/testbed/processed/benign_calibrate.csv
+  testbed_heldout_flows: data/testbed/processed/benign_heldout.csv
+
+dataset:
+  # CICIDS2017 was captured at UNB (Fredericton, New Brunswick).  Timestamps
+  # in the relabel CSVs are naive local time; July 2017 is ADT (UTC-3).
+  # IANA zone (not a fixed offset) so DST is handled if data spans seasons.
+  source_timezone: America/Moncton
+  dayfirst: true
+  label_column: Label
+  timestamp_column: Timestamp
+  benign_labels:
+    - BENIGN
+  # Raw label -> canonical attack category.
+  # Approved from the actual survey (25 Label values). "Attempted" variants
+  # are merged into their base attack family; DoS variants are grouped as
+  # "DoS"; Web Attack variants as "Web Attack"; FTP/SSH-Patator stay separate.
+  # With strict_labels=true, train/evaluate refuse to guess unknown labels.
+  attack_mapping:
+    "FTP-Patator": "FTP-Patator"
+    "FTP-Patator - Attempted": "FTP-Patator"
+    "SSH-Patator": "SSH-Patator"
+    "SSH-Patator - Attempted": "SSH-Patator"
+    "DoS Hulk": "DoS"
+    "DoS Hulk - Attempted": "DoS"
+    "DoS GoldenEye": "DoS"
+    "DoS GoldenEye - Attempted": "DoS"
+    "DoS slowloris": "DoS"
+    "DoS slowloris - Attempted": "DoS"
+    "DoS Slowhttptest": "DoS"
+    "DoS Slowhttptest - Attempted": "DoS"
+    "Heartbleed": "Heartbleed"
+    "Web Attack - Brute Force": "Web Attack"
+    "Web Attack - Brute Force - Attempted": "Web Attack"
+    "Web Attack - XSS": "Web Attack"
+    "Web Attack - XSS - Attempted": "Web Attack"
+    "Web Attack - Sql Injection": "Web Attack"
+    "Infiltration": "Infiltration"
+    "Infiltration - Attempted": "Infiltration"
+    "PortScan": "PortScan"
+    "DDoS": "DDoS"
+    "Bot": "Bot"
+    "Bot - Attempted": "Bot"
+  strict_labels: true
+  timestamp_formats:
+    - "%d/%m/%Y %I:%M:%S %p"
+    - "%d/%m/%Y %I:%M %p"
+    - "%d/%m/%Y %H:%M:%S"
+    - "%d/%m/%Y %H:%M"
+    - "%Y-%m-%d %H:%M:%S"
+    - "%Y-%m-%dT%H:%M:%S"
+    - "%Y-%m-%d %H:%M"
+    - "%Y-%m-%dT%H:%M:%S.%f"
+  ambiguous_time: raise
+  protocol_map:
+    "1": 1
+    "6": 6
+    "17": 17
+    ICMP: 1
+    TCP: 6
+    UDP: 17
+  # Extra raw -> canonical aliases discovered by the survey.
+  column_aliases: {}
+  ignored_columns:
+    - "Unnamed: 0"
+
+context:
+  # Behavioural features from all flows of the same source IP in a tumbling
+  # 60 s window: flow/port counts, SYN/RST ratios, short-flow ratios,
+  # attempts, bytes/packets per flow, brute-force service-port counts...
+  # Raw IP/port identifiers are only used for grouping, never as model input.
+  enabled: true
+  window_seconds: 60
+  group_by: "Src IP"
+  # Empty = all CONTEXT_FEATURES from src/schema.py.
+  features: []
+
+preprocessing:
+  # Optional log1p for heavy-tailed non-negative features.  Kept false by
+  # default; evaluate.py compares both settings if enabled.
+  log1p: false
+  # Empty list -> DEFAULT_LOG1P_FEATURES from src/schema.py.
+  log1p_features: []
+  # impute_median: fill NaN with medians learned on benign training rows.
+  # drop: drop rows that still contain NaN.
+  nan_policy: impute_median
+  allow_negative_features:
+    - Init_Win_bytes_forward
+    - Init_Win_bytes_backward
+  allow_extra_columns: false
+
+split:
+  # Monday is split by time: first 80% train, last 20% validation (threshold).
+  validation_fraction: 0.20
+  # Testbed benign flows are split by time: first 50% calibrate, last 50%
+  # held-out (FPR measurement only).
+  testbed_calibration_fraction: 0.50
+
+train:
+  # A: use relabelled CICIDS CSVs.  B: re-cut Monday pcap into 60 s chunks
+  # and run the runtime CICFlowMeter (train_mode recorded in metadata).
+  mode: A
+  day: monday
+  benign_only: true
+
+model:
+  n_estimators: 200
+  max_samples: 256
+  random_state: 42
+  n_jobs: -1
+
+window_model:
+  # Second, window-level branch for behavioural attacks (DoS/PortScan/
+  # BruteForce). Uses context features + service-port ratios, trained only on
+  # Monday benign windows. Alerts are emitted per (Src IP, window).
+  enabled: true
+  volume_percentile: 99.0
+  service_percentile: 99.5
+  n_estimators: 300
+  max_samples: 4096
+  random_state: 42
+  n_jobs: -1
+
+threshold:
+  # P is fixed HERE before evaluate.py runs. Changing it after looking at
+  # Tuesday–Friday metrics invalidates the evaluation.
+  percentile: 99.0
+
+extractor:
+  # Engelen et al. (WTMC 2021) fixed CICFlowMeter build.  Not installed yet;
+  # flow_extractor.py uses this command template and fails with a clear error
+  # while path/command are null.  Placeholders: {pcap} {input_dir} {output_dir}.
+  path: "/usr/local/bin/cfm-run"
+  command: '"{extractor}" "{pcap}" "{output_dir}"'
+  version: "engelen-2021"
+  rotation_seconds: 60
+  grace_seconds: 10
+  use_pcapfix: false
+  pcapfix_path: pcapfix
+  pcapfix_command: "pcapfix -o {output} {input}"
+  use_reordercap: false
+  reordercap_path: reordercap
+  reordercap_command: "reordercap {input} {output}"
+  editcap_path: editcap
+  editcap_interval_seconds: 60
+  state_file: data/runtime/state/processed_pcaps.json
+  min_stable_seconds: 2
+  timeout_seconds: 600
+  version_command: null
+  output_glob: "*.csv"
+
+runtime:
+  poll_interval_seconds: 5
+  # A CSV must be unmodified for this long before detect.py reads it.
+  stable_file_seconds: 2
+  write_all_scores: true
+  state_file: data/runtime/state/processed_csv.json
+  timings_file: data/runtime/state/batch_timings.jsonl
+  spool_dir: data/runtime/spool
+
+elasticsearch:
+  hosts:
+    - "http://localhost:9200"
+  username: null
+  password: null
+  api_key: null
+  verify_certs: true
+  ca_certs: null
+  request_timeout_seconds: 30
+  max_retries: 5
+  bulk_chunk_size: 500
+  alerts_index: ids-ml-alerts
+  flows_index: ids-ml-flows
+  ilm_policy: ids-ml-30d
+  index_date_suffix: true
+  number_of_shards: 1
+  number_of_replicas: 0
+  ilm_min_age_days: 30
+  retry:
+    max_attempts: 5
+    initial_backoff_seconds: 1.0
+    max_backoff_seconds: 30.0
+
+evaluation:
+  # Sensitivity analysis ONLY. P is threshold.percentile above and must not be
+  # chosen from these values after inspecting Tuesday–Friday results.
+  p_percentiles: [90.0, 95.0, 97.5, 99.0, 99.5, 99.9]
+  fpr_warning_multiplier: 2.0
+  low_recall_warning: 0.50
+  min_attack_flows_for_warning: 10
+  ambiguous_margin_seconds: 2.0
+
+testbed:
+  # Optional mapping of ground_truth attack_type -> report category.
+  # Empty means use the ground-truth string as-is.
+  attack_type_mapping: {}
