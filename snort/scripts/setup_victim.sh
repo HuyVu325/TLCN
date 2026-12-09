@@ -3,11 +3,8 @@
 # brute force / HTTP còn lại: FTP(1002003), HTTP 401(1002005), Telnet(1002006),
 # RDP(1002007), HTTP GET flood(1000006). Ubuntu 22.04.
 #
-#   sudo ./setup_victim.sh            # bật dịch vụ + tạo user mồi
-#   sudo ./setup_victim.sh --down     # TẮT lại toàn bộ dịch vụ sau khi demo xong
-#
-# LƯU Ý: chỉ dùng trong lab/testbed. Các dịch vụ này là bề mặt tấn công thật —
-# nhớ chạy '--down' khi demo xong.
+#   sudo bash scripts/setup_victim.sh            # bật dịch vụ + tạo user mồi
+#   sudo bash scripts/setup_victim.sh --down     # TẮT lại toàn bộ dịch vụ sau khi demo xong
 set -uo pipefail
 
 # Mật khẩu mồi: KHÔNG nằm trong wordlists/small.txt -> hydra luôn thất bại (chỉ sinh alert)
@@ -67,5 +64,4 @@ echo
 echo "== Cổng đang mở =="
 ss -tlnp | grep -E ':(22|21|23|80|3389)\b' || echo "(!) chưa thấy cổng nào mở — kiểm tra lại dịch vụ"
 echo
-echo "Xong. Trên máy Hacker chạy:  sudo ./test_attacks_services.sh $(hostname -I | awk '{print $1}')"
-echo "Demo xong nhớ tắt:          sudo ./setup_victim.sh --down"
+echo "Xong"

@@ -10,16 +10,17 @@
 -- 1. Biến mạng (phải đặt TRƯỚC khi include snort_defaults.lua)
 ---------------------------------------------------------------------------
 -- Sơ đồ testbed (theo ảnh kiến trúc):
---   Mạng   : 192.168.189.0/24   (router R3 ở giữa)
+--   Mạng   : 192.168.189.0/24   (switch R3 ở giữa)
 --   Hacker : 192.168.189.139    (qua Net cloud)
 --   IDS    : 192.168.189.138    (máy chạy Snort + AI)
 --   Victim : 192.168.189.161    (máy nạn nhân, tài sản cần bảo vệ)
 --
--- LƯU Ý: hacker (.139) và victim (.161) CÙNG dải /24, nên đặt
--- EXTERNAL_NET = 'any' để rule "EXTERNAL_NET -> HOME_NET" vẫn bắt được
--- traffic tấn công. Khi mạng phân đoạn thật thì đổi về '!$HOME_NET'.
-HOME_NET = '192.168.189.0/24'
-EXTERNAL_NET = 'any'
+-- HOME_NET chỉ gồm tài sản cần bảo vệ (Victim), EXTERNAL_NET là phần còn lại.
+-- Hacker và Victim CÙNG dải /24: nếu để HOME_NET = cả /24 và EXTERNAL_NET =
+-- 'any' thì rule "EXTERNAL_NET -> HOME_NET" khớp cả chiều Victim -> Hacker
+-- (vd: RST/ACK Victim trả lời nmap bị báo nhầm "TCP RST flood" từ Victim).
+HOME_NET = '192.168.189.161'
+EXTERNAL_NET = '!$HOME_NET'
 
 -- Nạp các giá trị mặc định chính thức (biến, phân loại, wizard, ...)
 include 'snort_defaults.lua'
@@ -78,7 +79,7 @@ appid = {}
 -- Phát hiện quét cổng (cơ chế chính cho nhóm Port Scan)
 port_scan =
 {
-    watch_ip = '192.168.189.0/24',
+    watch_ip = HOME_NET,   -- biến Lua, KHÔNG đặt trong nháy ('HOME_NET' là sai)
     protos = 'all',
     scan_types = 'all',
     include_midstream = false,
@@ -137,7 +138,9 @@ event_queue =
 ---------------------------------------------------------------------------
 -- 5b. Giới hạn số cảnh báo (chống ngập log khi flood/quét cổng)
 -- detection_filter chỉ để bắt đầu báo; event_filter mới là cái giới hạn log.
--- Mỗi sid: tối đa 1 cảnh báo / 60s cho mỗi đích (theo dõi by_dst).
+-- Mỗi sid: tối đa 1 cảnh báo / 60s cho mỗi IP được theo dõi (track).
+-- Chọn track sao cho luôn đếm theo kẻ tấn công: rule chiều client->server
+-- dùng by_src; rule bắt phản hồi server->client (FTP/HTTP 401/Telnet) dùng by_dst.
 ---------------------------------------------------------------------------
 event_filter =
 {
@@ -150,6 +153,15 @@ event_filter =
     { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
     { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
     { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
+    -- brute-force: tối đa 1 cảnh báo / 60s cho mỗi kẻ tấn công
+    -- (rule bắt chiều server->client thì kẻ tấn công là đích -> by_dst)
+    { gid = 1, sid = 1002001, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- SSH brute force (C2S)
+    { gid = 1, sid = 1002002, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- SSH SYN (C2S)
+    { gid = 1, sid = 1002003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- FTP 530 (S2C)
+    { gid = 1, sid = 1002004, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- HTTP login POST (C2S)
+    { gid = 1, sid = 1002005, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- HTTP 401 (S2C)
+    { gid = 1, sid = 1002006, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- Telnet login failure (S2C)
+    { gid = 1, sid = 1002007, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- RDP X.224 CR (C2S)
     -- built-in GIỮ LẠI: XMAS (bộ bắt XMAS duy nhất) + inspector port_scan
     { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- Nmap XMAS -> port-scan
     { gid = 122, sid = 1,   type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- port_scan inspector
@@ -167,6 +179,8 @@ suppress =
     { gid = 116, sid = 422 },  -- TCP PDU missing ack
     { gid = 116, sid = 423 },  -- TCP no SYN/ACK/RST (đã có FIN/NULL/XMAS)
     { gid = 116, sid = 434 },  -- ICMP ping Nmap (ICMP flood đã có rule 1000003)
+    { gid = 116, sid = 435 },  -- ICMP icmpenum (hping3 ICMP flood khớp nhầm; đã có rule 1000003)
+    { gid = 116, sid = 444 },  -- IPv4 option set (IGMP Router Alert từ .1, nhiễu)
     { gid = 116, sid = 446 },  -- TCP port 0 traffic
     { gid = 116, sid = 447 },  -- UDP port 0 traffic
     { gid = 119, sid = 260 },  -- http_inspect: body truncated

@@ -110,9 +110,24 @@ def event_datetime(rec):
     return datetime.fromtimestamp(base, tz=timezone.utc).replace(microsecond=micro)
 
 
+def attacker_target(rec):
+    """Xác định (attacker, target) theo chiều luồng.
+
+    Kẻ tấn công = client (bên mở kết nối). Rule bắt ở phản hồi server
+    (FTP 530, HTTP 401, Telnet, port_scan) có dir == "S2C" -> đảo src/dst.
+    C2S / UNK / không có dir -> giữ nguyên src/dst.
+    """
+    src = (rec.get("src_addr"), rec.get("src_port"))
+    dst = (rec.get("dst_addr"), rec.get("dst_port"))
+    if rec.get("dir") == "S2C":
+        return dst, src
+    return src, dst
+
+
 def enrich(rec, cmap, host):
     """Biến 1 record Snort thành document ES thống nhất."""
     ev = event_datetime(rec)
+    (attacker_ip, attacker_port), (target_ip, target_port) = attacker_target(rec)
     ts = ev.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if ev else now_iso()
     return {
         "@timestamp": ts,
@@ -124,6 +139,11 @@ def enrich(rec, cmap, host):
         "src_port": rec.get("src_port"),
         "dst_ip": rec.get("dst_addr"),
         "dst_port": rec.get("dst_port"),
+        "attacker_ip": attacker_ip,
+        "attacker_port": attacker_port,
+        "target_ip": target_ip,
+        "target_port": target_port,
+        "direction": rec.get("dir"),
         "sid": rec.get("sid"),
         "gid": rec.get("gid", 1),
         "rev": rec.get("rev"),

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# test_attacks.sh — sinh traffic tấn công THẬT để demo (chạy trên MÁY HACKER .139).
-# Phủ toàn bộ rule tự viết. Yêu cầu: Victim đã bật dịch vụ (chạy setup_victim.sh).
+# test_attacks.sh.
+# Phủ toàn bộ rule tự viết.
 # Cần cài: sudo apt-get install -y hping3 nmap hydra apache2-utils
-# Dùng:    sudo ./test_attacks.sh <target-ip>   (mặc định: 192.168.189.161)
+# Dùng:    sudo bash scripts/test_attacks.sh <target-ip>   (mặc định: 192.168.189.161)
 set -uo pipefail
 
 TARGET="${1:-192.168.189.161}"
@@ -71,6 +71,4 @@ for _ in $(seq 10); do
 done
 
 echo
-echo "Xong. Trên IDS kiểm tra từng rule đã báo chưa:"
-echo "  curl -s \"http://localhost:9200/ids-alerts-*/_search\" -H 'Content-Type: application/json' -d '"
-echo "  {\"size\":0,\"aggs\":{\"theo_sid\":{\"terms\":{\"field\":\"sid\",\"size\":30}}}}' | python3 -m json.tool"
+echo "Xong."

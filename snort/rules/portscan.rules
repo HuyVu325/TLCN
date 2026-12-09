@@ -12,8 +12,12 @@
 #     động giả cao; để inspector port_scan đảm nhiệm.
 #   - XMAS scan (FIN+URG+PSH) đã có built-in "(tcp) Nmap XMAS attack detected"
 #     (gid 116, sid 401) bắt ổn định -> dùng built-in, không cần rule custom.
-#   - Các rule này báo trên MỖI gói khớp nên 1 lần quét có thể sinh nhiều alert;
-#     muốn giảm log, thêm event_filter (type limit) trong snort.lua.
+#     Gói XMAS midstream bị stream inspector xử lý trước nên rule custom không
+#     khớp được. Built-in nằm sẵn trong mã nguồn Snort (xem: snort --list-builtin).
+#   - SID 1001002 BỎ TRỐNG: từng dành cho XMAS scan, đã thay bằng 116:401.
+#     Không dùng lại sid đã bỏ cho rule khác.
+#   - Các rule này báo trên MỖI gói khớp; số alert đã được giới hạn bằng
+#     event_filter (1 alert / 60s) trong snort.lua.
 # =====================================================================
 
 # Quét FIN: gói TCP chỉ có cờ FIN (đóng kết nối bình thường là FIN+ACK nên

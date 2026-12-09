@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# setup.sh — cài trọn gói (Ubuntu 22.04). Một file lo tất cả.
+# setup.sh
 #
-#   sudo ./scripts/setup.sh              # cài hết: deps + Snort + Elasticsearch + shipper
-#   sudo ./scripts/setup.sh --snort      # chỉ cài Snort (đã có ES riêng)
-#   sudo ./scripts/setup.sh --es         # chỉ cài Elasticsearch
-#   sudo ./scripts/setup.sh --runtime    # chỉ (cài lại) shipper service + enable
+#   sudo bash scripts/setup.sh              # cài: deps + Snort + Elasticsearch + shipper
+#   sudo bash scripts/setup.sh --snort      # chỉ cài Snort (đã có ES riêng)
+#   sudo bash scripts/setup.sh --es         # chỉ cài Elasticsearch
+#   sudo bash scripts/setup.sh --runtime    # chỉ cài shipper service + enable
 #
 # Cần ~2GB RAM; tải ES ~700MB; tổng có thể 20-40 phút.
 set -euo pipefail
@@ -19,7 +19,7 @@ SNORT_TAG="3.13.2.0"
 LIBDAQ_TAG="v3.0.29"
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "Hãy chạy bằng sudo: sudo ./scripts/setup.sh ${1:-}"
+    echo "Hãy chạy bằng sudo: sudo bash scripts/setup.sh ${1:-}"
     exit 1
 fi
 export DEBIAN_FRONTEND=noninteractive
@@ -35,8 +35,7 @@ install_deps() {
         pkg-config libnetfilter-queue-dev libmnl-dev libssl-dev \
         cmake libhwloc-dev libpcre2-dev bison flex libfl-dev libunwind-dev \
         liblzma-dev libcurl4-openssl-dev git \
-        apt-transport-https ca-certificates curl gnupg \
-        hping3 nmap hydra
+        apt-transport-https ca-certificates curl gnupg
 }
 
 install_snort() {
@@ -118,13 +117,13 @@ case "${1:-}" in
     --snort)    install_deps; install_snort ;;
     --es)       install_es ;;
     --runtime)  install_runtime ;;
-    *)          echo "Dùng: sudo ./scripts/setup.sh [--snort|--es|--runtime]"; exit 1 ;;
+    *)          echo "Dùng: sudo bash scripts/setup.sh [--snort|--es|--runtime]"; exit 1 ;;
 esac
 
 echo
 echo "================= XONG ================="
 echo "Việc cần làm tiếp:"
 echo "1) Sửa HOME_NET trong /usr/local/etc/snort/snort.lua cho khớp mạng máy này."
-echo "2) Xem tên card capture: ip -br link"
+echo "2) Xem tên card capture"
 echo "3) Chạy Snort live: sudo snort -c /usr/local/etc/snort/snort.lua -i <iface> -l /var/log/snort -k none"
 echo "4) Theo dõi shipper: sudo journalctl -u ids-shipper -f"

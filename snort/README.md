@@ -6,7 +6,8 @@ báo ra JSON, một shipper đẩy cảnh báo lên **Elasticsearch** để modu
 đối chiếu với nhánh Machine Learning.
 
 Trạng thái hiện tại: đã chạy thật và kiểm chứng end-to-end — Snort → `alert_json.txt`
-→ shipper → Elasticsearch (index `ids-alerts-YYYY.MM.DD`).
+→ shipper → Elasticsearch (index `ids-alerts-YYYY.MM.DD`). Lần chạy `test_attacks.sh`
+gần nhất: đủ 15/15 rule.
 Môi trường kiểm chứng: **Snort 3.13.2.0**, **Elasticsearch 8.19.26**, Ubuntu 22.04.
 
 ## Cấu trúc thư mục
@@ -84,13 +85,9 @@ Config theo đúng khung chính thức của Snort 3: `include 'snort_defaults.l
 Phần cần chỉnh theo testbed là biến mạng:
 
 ```lua
-HOME_NET = '192.168.189.0/24'
-EXTERNAL_NET = 'any'
+HOME_NET = '192.168.189.161'      -- chỉ tài sản cần bảo vệ (Victim)
+EXTERNAL_NET = '!$HOME_NET'       -- mọi IP còn lại (gồm Hacker)
 ```
-
-Trong testbed hiện tại hacker và victim cùng dải /24 nên để `EXTERNAL_NET = 'any'`
-(nếu dùng `!$HOME_NET` sẽ loại luôn hacker và rule không khớp). Khi triển khai mạng
-phân đoạn thật thì đổi thành `EXTERNAL_NET = '!$HOME_NET'`.
 
 ## 3. Testbed và SPAN
 
@@ -104,19 +101,25 @@ phân đoạn thật thì đổi thành `EXTERNAL_NET = '!$HOME_NET'`.
                           |  Net    |  (cloud)
                           +----+----+
                                | e1/1
-                          +----+----+
-                          | Switch  |
-                          |   R3    |
-                          +--+---+--+
-                    e0/0     |   |    e0/2
-                  +----------+   +----------+
-                  |                          |
-            +-----+------+            +------+------+
-            |  IDS       |  .138      |  Victim     |  .161
-            | Snort + AI |            |(bị tấn công)|
-            +------------+            +-------------+
+                     +---------+----------+
+                     |     Switch R3      |
+                     |  e0/1  e0/3  e0/2  |
+                     +---+-----+-----+----+
+                         |     |     |
+                      e0 |  e1 |     | e0
+                     +---+-----+--+  +-----+--------+
+                     |  IDS .138  |  | Victim .161  |
+                     | Snort + AI |  | (bị tấn công)|
+                     +------------+  +--------------+
+       e0 <-> e0/1 : quản trị (có IP .138)
+       e1 <-> e0/3 : nhận SPAN = bản sao traffic của e0/2 (không gán IP)
                   Mạng: 192.168.189.0/24
 ```
+
+| Card trên IDS | Cổng R3 | Vai trò |
+|---|---|---|
+| `e0` (192.168.189.138) | `e0/1` | Quản trị: SSH, Elasticsearch, Kibana |
+| `e1` (Linux: `ens4`, không gán IP) | `e0/3` | Capture: nhận bản sao SPAN; Snort và tcpdump (nhánh ML) nghe ở đây |
 
 | Máy | IP | Vai trò |
 |-----|----|---------|
@@ -131,10 +134,13 @@ monitor session 1 source interface Et0/2        ! cổng bị giám sát (nhân 
 monitor session 1 destination interface Et0/3   ! cổng cắm máy IDS (nhận bản sao)
 ```
 
-- Máy IDS cắm vào Et0/3 → trên IDS, Snort nghe card mạng nối tới Et0/3.
+- Card `e1` của IDS cắm vào Et0/3 → Snort nghe card này.
 - Mirror mặc định cả 2 chiều (rx+tx) → IDS thấy đủ request/response.
-- Cổng Et0/3 thường không gán IP; máy IDS nên có card quản trị riêng (SSH) tách khỏi card capture.
-- Kiểm tra trước khi chạy: `sudo tcpdump -ni <iface> -c 20` xem có thấy `.139 <-> .161`.
+- Card capture không gán IP; card quản trị `e0` (Et0/1) tách riêng.
+- Nguồn SPAN chỉ có Et0/2 (Victim) → IDS chỉ thấy traffic vào/ra Victim. Tấn công
+  nhắm máy khác (kể cả chính IDS) không được giám sát.
+- Switch vẫn phát multicast/broadcast ra Et0/2 (vd IGMP từ `.1`), nên IDS thấy cả
+  traffic nền này; các alert nhiễu từ nó đã được `suppress`.
 - Nhánh ML dùng cùng card capture đó cho `tcpdump -w` ghi pcap xoay vòng; Snort và tcpdump đọc song song được.
 
 ## 4. Rules và phân loại (category)
@@ -145,8 +151,12 @@ loại tấn công rõ ràng, phục vụ đối chiếu ở module Alert Correl
 | Nhóm | `metadata:category` | `classtype` | Dải SID |
 |------|---------------------|-------------|---------|
 | DDoS/DoS | `ddos` | `attempted-dos` | 1000001 - 1000006 |
-| Port Scan | `port-scan` | `attempted-recon` | 1001001, 1001003 |
+| Port Scan | `port-scan` | `attempted-recon` | 1001001, 1001003 (1001002 bỏ trống) |
 | Brute Force | `brute-force` | `attempted-admin` | 1002001 - 1002007 |
+
+Quy ước SID: rule tự viết dùng sid ≥ 1.000.000 (dưới mức này dành cho rule chính thức
+Snort/Talos/Community), mỗi nhóm một dải.
+SID 1001002 từng là rule XMAS scan, đã bỏ (xem dưới) — không dùng lại sid đã bỏ.
 
 **DDoS/DoS (6 rule):** SYN flood, RST flood, ICMP echo flood, UDP flood, DNS
 amplification, HTTP GET flood. Dùng `detection_filter` để phát hiện theo tốc độ.
@@ -154,32 +164,44 @@ amplification, HTTP GET flood. Dùng `detection_filter` để phát hiện theo 
 **Port Scan (2 rule custom + inspector + built-in):**
 - Rule custom: FIN scan (`flags:F`), NULL scan (`flags:0`).
 - Inspector `port_scan`: quét SYN/connect/ACK, quét nhiều cổng/nhiều host.
-- XMAS scan: dùng built-in `(tcp) Nmap XMAS attack detected` (gid 116, sid 401).
+- XMAS scan: dùng built-in `(tcp) Nmap XMAS attack detected` (gid 116, sid 401). Gói
+  XMAS midstream bị stream inspector xử lý trước nên rule custom (sid 1001002 cũ) không
+  khớp được.
 - Không viết rule ACK scan riêng vì `flags:A` khớp mọi gói ACK thường → báo động giả cao; để inspector xử lý.
 
+| Kiểu quét (`test_attacks.sh`) | Bị bắt bởi |
+|---|---|
+| `nmap -sS` (SYN) | inspector `port_scan` → `122:1` |
+| `nmap -sF` (FIN) | rule `1001001` |
+| `nmap -sX` (XMAS) | built-in `116:401` |
+| `nmap -sN` (NULL) | rule `1001003` |
+
 **Brute Force (7 rule):** SSH/RDP dùng rate-based (payload mã hóa); FTP/HTTP/Telnet
-match trực tiếp dấu hiệu login failure/attempt.
+match trực tiếp dấu hiệu login failure/attempt. Ba rule FTP 530 / HTTP 401 / Telnet bắt
+ở **phản hồi của server** (chiều Victim → Hacker), nên `src_addr` của alert là Victim —
+shipper chuẩn hóa lại thành `attacker_ip`/`target_ip` (mục 6.2).
 
-Hiện mới `include $RULE_PATH/local.rules` (15 rule custom + built-in). Có thể tải thêm
-**Snort Community / ET Open** rules để tăng độ phủ (không bắt buộc cho phạm vi 3 nhóm).
+Hiện mới `include $RULE_PATH/local.rules` (15 rule custom + built-in).
 
-**Giới hạn log built-in (gid 116).** Khi flood/scan, các alert decoder built-in của
-Snort (ICMP ping Nmap 116:434, XMAS 116:401, TCP no-flag 116:423, PDU missing-ack
-116:422) sinh ra *mỗi gói một alert* → ngập dữ liệu (demo đầu tiên: ~90k/91k alert là
-loại này). Đã xử lý trong `snort.lua`:
-- `event_filter` (type `limit`): mỗi sid chỉ 1 alert/60s — áp cho cả rule custom (ddos,
-  port-scan) và các built-in 116:434 / 116:401 / 116:423.
-- `suppress`: tắt hẳn 116:422 (không đặc trưng tấn công nào, đã có rule riêng bao phủ).
-- `category_map.json` map 116:434 và 116:401 → `port-scan`; gid 122 (inspector
-  `port_scan`) → `port-scan`.
+**Gid và built-in rule.** Mỗi alert có định danh `gid:sid:rev`; gid cho biết bộ phận
+sinh alert: `1` = rule text (file `.rules`), `116` = decoder, `119` = http_inspect,
+`122` = inspector `port_scan`, `129` = stream_tcp. Built-in (gid ≠ 1) nằm sẵn trong mã
+nguồn Snort (bật bằng `ips.enable_builtin_rules = true`), không có file `.rules`; xem
+danh sách bằng `snort --list-builtin` (hoặc `snort --list-builtin port_scan`). Chỉ điều
+khiển được bằng `suppress` / `event_filter`.
 
-**Hạn chế đã biết (nêu trong báo cáo):**
-- SYN flood đặt ngưỡng 2000/5s để không lẫn với `nmap -sS` (~1024 gói). Nếu quét nhiều
-  cổng hơn (`nmap -p-`, `-T5`) hoặc Victim bật firewall (nmap gửi lại gói) thì vẫn có
-  thể lẫn — xử lý ở Correlation (có alert gid 122 cùng cặp src→dst thì gán lại
-  category `port-scan`).
-- Rule SSH SYN (5 lần/60s) có thể báo nhầm với Ansible / git-over-SSH / scp.
-- `detection_filter` chỉ để bắt đầu báo; chống ngập log dùng `event_filter` / `suppress`.
+**Chống ngập log và nhiễu** (trong `snort.lua`). Khi flood/scan, rule và built-in báo
+*mỗi gói một alert* (demo đầu tiên: ~90k/91k alert là built-in gid 116). Đã xử lý:
+- `event_filter` (type `limit`, 1 alert/60s cho mỗi IP được theo dõi): 6 rule DDoS,
+  2 rule Port Scan, 7 rule Brute Force, built-in 116:401 và 122:1. `track` chọn theo
+  kẻ tấn công: rule chiều client → server dùng `by_src`; rule bắt phản hồi server
+  (1002003 FTP, 1002005 HTTP 401, 1002006 Telnet) dùng `by_dst`.
+- `suppress` (tắt hẳn) các built-in không phải chữ ký tấn công: 116:6, 180, 408, 414,
+  422, 423, 434, **435** (ICMP icmpenum — hping3 ICMP flood khớp nhầm, đã có rule
+  1000003), **444** (IPv4 option set — IGMP Router Alert từ `.1`), 446, 447;
+  119:260; 129:1, 3, 15.
+- `category_map.json`: sid custom → nhóm tương ứng; `116:401` → `port-scan`; cả gid
+  `122` → `port-scan`; còn lại fallback theo `classtype`, không khớp thì `unknown`.
 
 ## 5. Chạy
 
@@ -215,9 +237,6 @@ sudo bash scripts/setup_victim.sh
 # Trên HACKER (.139): tấn công toàn bộ (flood + quét cổng + brute force dịch vụ)
 sudo apt-get install -y hping3 nmap hydra apache2-utils
 sudo bash scripts/test_attacks.sh 192.168.189.161
-
-# Demo xong, tắt dịch vụ trên Victim (chúng là bề mặt tấn công thật)
-sudo bash scripts/setup_victim.sh --down
 ```
 
 `test_attacks.sh` chạy 13 bước: SYN/RST/ICMP/UDP/DNS/HTTP-GET flood → quét cổng
@@ -246,10 +265,6 @@ Lỗi hay gặp: `max virtual memory areas ... too low` (chạy lại `sudo sysc
 `Duplicate field 'xpack.security.enabled'` (`elasticsearch.yml` có key trùng — chạy lại `setup.sh --es` để ghi đè);
 `Unable to create logs dir` (thiếu `path.data`/`path.logs`).
 
-> **Bảo mật:** cấu hình do `setup.sh` ghi ra tắt security và `network.host: 0.0.0.0` — chỉ dùng trong
-> lab. Với mạng thật, nên bind ES vào `localhost` (hoặc card quản trị) để máy Hacker
-> không thể gọi `DELETE` xoá dấu vết, hoặc bật security + auth.
-
 ### 6.2 Định dạng alert và shipper
 
 Mỗi dòng trong `alert_json.txt` là 1 document. Shipper làm giàu thêm `@timestamp`
@@ -257,6 +272,31 @@ Mỗi dòng trong `alert_json.txt` là 1 document. Shipper làm giàu thêm `@ti
 `source=snort`, `host`, `category`
 (tra `config/category_map.json`), 5-tuple phẳng, rồi ghi vào index
 `ids-alerts-YYYY.MM.DD`.
+
+**Chuẩn hóa chiều tấn công.** Ngoài 5-tuple gốc (`src_ip`, `src_port`, `dst_ip`,
+`dst_port`, `proto`), shipper thêm 5-tuple đã xếp theo vai
+trò, dựa vào trường `dir` của Snort:
+
+| `dir` | attacker | target |
+|---|---|---|
+| `C2S` (client → server) | src | dst |
+| `S2C` (server → client) | **dst** | **src** |
+| `UNK` / không có | src | dst |
+
+→ thêm `attacker_ip`, `attacker_port`, `target_ip`, `target_port`, `direction`. Nhờ
+đó alert FTP 530 / HTTP 401 / Telnet / `122:1` (bắt ở phản hồi của Victim) vẫn có
+`attacker_ip` = Hacker. Giả định: kẻ tấn công là bên mở kết nối — đúng với cả 3 nhóm
+tấn công của đề tài. Module Correlation khớp theo `attacker_ip`/`target_ip` (= `src_ip`/
+`dst_ip` của flow bên ML), không dùng 5-tuple gốc.
+
+Ví dụ một document:
+```json
+{"@timestamp": "2026-12-09T02:36:17.830662Z", "category": "brute-force",
+ "msg": "[BruteForce] FTP login failure", "gid": 1, "sid": 1002003,
+ "src_ip": "192.168.189.161", "src_port": 21, "dst_ip": "192.168.189.139", "dst_port": 56180, "proto": "TCP",
+ "direction": "S2C", "attacker_ip": "192.168.189.139", "attacker_port": 56180,
+ "target_ip": "192.168.189.161", "target_port": 21, "raw": {"...": "JSON gốc của Snort"}}
+```
 
 `scripts/ship_to_es.py` chỉ dùng thư viện chuẩn Python (không cần `requests`). Chỉ cần
 tạo mapping **một lần**:
@@ -283,9 +323,6 @@ systemctl status ids-shipper --no-pager
 sudo journalctl -u ids-shipper -f
 ```
 
-Service tail `/var/log/snort/alert_json.txt` và tự đẩy alert mới lên Elasticsearch.
-File này thuộc user `snort` quyền 600 nên service chạy `root` để đọc được.
-
 ## 7. Demo
 
 ### 7.1 Dọn dữ liệu cũ (trên IDS)
@@ -295,8 +332,8 @@ cd ~/tlcn/snort
 sudo bash scripts/reset_demo.sh
 ```
 
-Script **chỉ dọn**: dừng Snort live cũ (nếu có), xoá index `ids-alerts-*`, xoá
-log alert cũ, và đảm bảo `ids-shipper` đang chạy. Snort do bạn tự chạy ở bước sau.
+Script: dừng Snort live cũ (nếu có), xoá index `ids-alerts-*`, xoá
+log alert cũ, và đảm bảo `ids-shipper` đang chạy.
 
 ### 7.2 Chạy Snort live + tấn công từ máy Hacker
 
@@ -307,7 +344,7 @@ Trên **IDS (.138)** — chạy Snort LIVE để bắt traffic từ cổng SPAN,
 sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
 ```
 
-- `-i ens4`: card capture nối Et0/3 (xem tên bằng `ip -br link`).
+- `-i ens4`: card capture (`e1`) nối Et0/3 (xem tên bằng `ip -br link`).
 - `-l /var/log/snort`: thư mục ghi alert — **đúng thư mục shipper đang tail**.
 - `-k none`: bỏ kiểm tra checksum.
 - Muốn chạy nền thêm `-D`.
@@ -328,8 +365,6 @@ Alert ghi vào `/var/log/snort/alert_json.txt`, shipper tự đẩy lên ES. Xem
 ```bash
 sudo tail -f /var/log/snort/alert_fast.txt
 ```
-
-Demo xong, tắt dịch vụ trên Victim: `sudo bash scripts/setup_victim.sh --down`.
 
 ### 7.3 Đẩy alert lên Elasticsearch (tự động)
 
@@ -353,11 +388,20 @@ curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: applicati
 # đếm theo từng rule (sid) — kiểm tra đủ 15 rule đã báo
 curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
 {"size":0,"aggs":{"theo_sid":{"terms":{"field":"sid","size":30}}}}' | python3 -m json.tool
+
+# kẻ tấn công / mục tiêu — kỳ vọng chỉ có 192.168.189.139 -> 192.168.189.161
+curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
+{"size":0,"aggs":{"attacker":{"terms":{"field":"attacker_ip"}},"target":{"terms":{"field":"target_ip"}}}}' | python3 -m json.tool
 ```
 
-Kết quả mong đợi: thấy 3 nhóm `ddos` / `port-scan` / `brute-force`, hầu như không còn
-`unknown` (chỉ vài alert nền), mỗi document có đủ 5-tuple + `category`. Nếu có Kibana,
-mở `http://<ip-ids>:5601` xem dashboard.
+`_cat/indices` có thể báo `docs.count` thấp hơn `_count` vài phút đầu (ES chưa gộp
+segment) — không phải mất dữ liệu.
+
+Kết quả mong đợi (đã kiểm chứng 09/12): **17 alert** — ddos 6 / port-scan 4 /
+brute-force 7, **không có `unknown`**; 17 sid khác nhau (15 rule custom + `122:1` +
+`116:401`), mỗi sid 1 alert; `attacker_ip` chỉ có `192.168.189.139`. Mỗi document có
+5-tuple gốc + `attacker_*`/`target_*` + `category`. Nếu có Kibana, mở
+`http://<ip-ids>:5601` xem dashboard.
 
 ## 8. Luồng tổng thể
 
@@ -365,5 +409,5 @@ mở `http://<ip-ids>:5601` xem dashboard.
 switch mirror (Et0/3) -> máy IDS
   Snort 3            -> /var/log/snort/alert_json.txt -> ship_to_es.py (ids-shipper) -> Elasticsearch
   tcpdump + CICFlowMeter + model ML -> alert ML -> Elasticsearch
-  Elasticsearch -> worker đối chiếu (5-tuple + thời gian) -> Kibana
+  Elasticsearch -> worker đối chiếu (attacker_ip/target_ip + category + thời gian) -> Kibana
 ```
