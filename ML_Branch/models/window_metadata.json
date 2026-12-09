@@ -1,0 +1,120 @@
+{
+  "metadata_schema_version": 1,
+  "model_version": "win-20261125T170931Z-dacbb0a0",
+  "created_at_utc": "2026-11-25T17:09:31Z",
+  "config_hash": "dacbb0a0c74e083866c4ddffd1c85f5802c3e16f15ae7d391e25dc43d37c2291",
+  "train_mode": "A",
+  "context": {
+    "window_seconds": 60,
+    "group_by": "Src IP"
+  },
+  "features": {
+    "volume": [
+      "ctx_flow_count_60s",
+      "ctx_unique_dst_ips_60s",
+      "ctx_unique_dst_ports_60s",
+      "ctx_unique_ports_per_flow_60s",
+      "ctx_syn_count_60s",
+      "ctx_syn_ratio_60s",
+      "ctx_rst_ratio_60s",
+      "ctx_fin_ratio_60s",
+      "ctx_short_flow_ratio_60s",
+      "ctx_one_packet_flow_ratio_60s",
+      "ctx_failed_ratio_60s",
+      "ctx_flow_rate_60s",
+      "ctx_mean_bytes_per_flow_60s",
+      "ctx_mean_packets_per_flow_60s",
+      "ctx_mean_duration_60s",
+      "ctx_bytes_per_second_60s"
+    ],
+    "service": [
+      "ctx_flow_count_60s",
+      "ctx_unique_dst_ports_60s",
+      "ctx_syn_count_60s",
+      "ctx_syn_ratio_60s",
+      "ctx_rst_ratio_60s",
+      "ctx_fin_ratio_60s",
+      "ctx_short_flow_ratio_60s",
+      "ctx_one_packet_flow_ratio_60s",
+      "ctx_failed_ratio_60s",
+      "ctx_flow_rate_60s",
+      "ctx_port_21_count_60s",
+      "ctx_port_22_count_60s",
+      "ctx_port_23_count_60s",
+      "ctx_port_3389_count_60s",
+      "ctx_port_21_ratio_60s",
+      "ctx_port_22_ratio_60s",
+      "ctx_port_23_ratio_60s",
+      "ctx_port_3389_ratio_60s"
+    ]
+  },
+  "thresholds": {
+    "volume": 0.5003915342188539,
+    "service": 0.5565295488068568
+  },
+  "percentiles": {
+    "volume": 99.0,
+    "service": 99.5
+  },
+  "model_params": {
+    "n_estimators": 300,
+    "max_samples": 4096,
+    "random_state": 42,
+    "n_jobs": -1
+  },
+  "counts": {
+    "windows_total": 5621,
+    "windows_train": 4496,
+    "windows_validation": 1125,
+    "flows_total": 371749
+  },
+  "time_split": {
+    "train_start_utc": "2017-07-03T16:55:00Z",
+    "train_end_utc": "2017-07-03T23:21:00Z",
+    "validation_start_utc": "2017-07-03T23:22:00Z",
+    "validation_end_utc": "2017-07-04T01:01:00Z"
+  },
+  "validation_fpr": {
+    "volume": 0.010666666666666666,
+    "service": 0.005333333333333333,
+    "union": 0.012444444444444444
+  },
+  "validation_score_stats": {
+    "volume": {
+      "count": 1125,
+      "mean": 0.37223889671580773,
+      "min": 0.33730190386218184,
+      "median": 0.3638915065573082,
+      "p95": 0.42951441580608124,
+      "p99": 0.5003915342188539,
+      "max": 0.5601342962214864
+    },
+    "service": {
+      "count": 1125,
+      "mean": 0.3775673895239448,
+      "min": 0.33239017030795337,
+      "median": 0.35496061644159316,
+      "p95": 0.492118113604656,
+      "p99": 0.5277718954215158,
+      "max": 0.6365000712116123
+    }
+  },
+  "data": {
+    "manifest": "C:\\Users\\NHAT NAM\\OneDrive\\Desktop\\TLCN\\data\\cicids2017_relabel\\MANIFEST.sha256",
+    "manifest_sha256": "8fa720b2ecd2908ddab98fdbe48223c36c8ba3896a934bad372fc44421f59a02",
+    "files": [
+      {
+        "file": "Monday-WorkingHours.csv",
+        "sha256": "580bc5b3a48ccaa9b61d6936bb88adb00a6a069a02c974e946bd324bc09971bc",
+        "rows": 371749,
+        "size_bytes": 208244807
+      }
+    ]
+  },
+  "libraries": {
+    "python": "3.12.0",
+    "numpy": "2.1.2",
+    "pandas": "2.2.3",
+    "scikit_learn": "1.5.2"
+  }
+}

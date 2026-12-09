@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUN_DIR="$ROOT/data/runtime/state/run"
+LOG_DIR="$ROOT/logs"
+PCAP_DIR="$ROOT/data/runtime/pcaps"
+FLOW_DIR="$ROOT/data/runtime/flows"
+SPOOL_DIR="$ROOT/data/runtime/spool"
+
+IFACE="${IFACE:-}"
+if [ -z "$IFACE" ] && [ -f "$RUN_DIR/iface" ]; then
+  IFACE="$(cat "$RUN_DIR/iface")"
+fi
+IFACE="${IFACE:-eth1}"
+
+PY="$ROOT/.venv/bin/python"
+EXTRACT_CONFIG="${EXTRACT_CONFIG:-$ROOT/config.extract.yaml}"
+DETECT_CONFIG="${DETECT_CONFIG:-$ROOT/config.yaml}"
+
+mkdir -p "$PCAP_DIR" "$FLOW_DIR" "$SPOOL_DIR" "$RUN_DIR" "$LOG_DIR"
+
+usage() {
+  echo "Usage: $0 {start|stop|restart|status|logs}"
+  echo "  IFACE=eth1 $0 start"
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "Thieu lenh: $1" >&2; exit 1; }
+}
+
+preflight() {
+  [ -x "$PY" ] || { echo "Thieu $PY - chay buoc 3." >&2; exit 1; }
+  [ -f "$ROOT/models/model.joblib" ] || { echo "Thieu models/model.joblib" >&2; exit 1; }
+  [ -f "$ROOT/models/window_model.joblib" ] || { echo "Thieu models/window_model.joblib" >&2; exit 1; }
+  [ -f "$EXTRACT_CONFIG" ] || { echo "Thieu $EXTRACT_CONFIG" >&2; exit 1; }
+  "$PY" - "$EXTRACT_CONFIG" <<'PY'
+import sys
+import yaml
+
+cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+ext = cfg.get("extractor") or {}
+missing = [k for k in ("path", "command") if not ext.get(k)]
+if missing:
+    sys.exit("extractor thieu: " + ", ".join(missing))
+PY
+}
+
+is_running() {
+  local pidfile="$1"
+  [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null
+}
+
+python_running() {
+  pgrep -f "$ROOT/src/flow_extractor.py" >/dev/null 2>&1 \
+    || pgrep -f "$ROOT/src/detect.py" >/dev/null 2>&1
+}
+
+tcpdump_running() {
+  pgrep -f "tcpdump -i $IFACE" >/dev/null 2>&1
+}
+
+stop_all() {
+  local stopped=0
+  for name in extractor detect; do
+    local pidfile="$RUN_DIR/$name.pid"
+    if is_running "$pidfile"; then
+      kill "$(cat "$pidfile")" 2>/dev/null || true
+      stopped=1
+    fi
+    rm -f "$pidfile"
+  done
+
+  if python_running; then
+    pkill -f "$ROOT/src/flow_extractor.py" 2>/dev/null || true
+    pkill -f "$ROOT/src/detect.py" 2>/dev/null || true
+    stopped=1
+  fi
+
+  if tcpdump_running; then
+    sudo -v
+    sudo pkill -f "tcpdump -i $IFACE" 2>/dev/null || true
+    stopped=1
+  fi
+  rm -f "$RUN_DIR/tcpdump.pid"
+
+  if [ "$stopped" -eq 1 ]; then
+    echo "Da dung pipeline."
+  else
+    echo "Pipeline khong chay."
+  fi
+}
+
+start_all() {
+  preflight
+  need tcpdump
+  ip link show "$IFACE" >/dev/null 2>&1 || {
+    echo "Khong thay interface $IFACE" >&2
+    exit 1
+  }
+
+  if tcpdump_running || python_running; then
+    echo "Pipeline dang chay. Dung '$0 stop' hoac '$0 restart'." >&2
+    exit 1
+  fi
+
+  sudo -v
+  echo "$IFACE" > "$RUN_DIR/iface"
+
+  # tcpdump dung -Z "$USER": dam bao user hien tai ghi duoc thu muc pcap
+  sudo chown -R "$USER:$USER" "$PCAP_DIR" 2>/dev/null || true
+  chmod u+rwx "$PCAP_DIR" 2>/dev/null || true
+
+  echo "==> Bat tcpdump tren $IFACE"
+  nohup sudo tcpdump -i "$IFACE" -Z "$USER" -n -s 0 -U \
+    -w "$PCAP_DIR/cap_%Y%m%d_%H%M%S.pcap" -G 60 \
+    >> "$LOG_DIR/tcpdump.log" 2>&1 &
+  echo $! > "$RUN_DIR/tcpdump.pid"
+
+  sleep 1
+
+  echo "==> Bat flow_extractor"
+  PYTHONUNBUFFERED=1 nohup "$PY" "$ROOT/src/flow_extractor.py" \
+    --config "$EXTRACT_CONFIG" >> "$LOG_DIR/flow_extractor.log" 2>&1 &
+  echo $! > "$RUN_DIR/extractor.pid"
+
+  echo "==> Bat detect"
+  PYTHONUNBUFFERED=1 nohup "$PY" "$ROOT/src/detect.py" \
+    --config "$DETECT_CONFIG" >> "$LOG_DIR/detect.log" 2>&1 &
+  echo $! > "$RUN_DIR/detect.pid"
+
+  sleep 2
+  echo
+  status_all
+  echo
+  echo "Logs : $LOG_DIR"
+  echo "Theo doi: $0 logs"
+  echo "Dung   : $0 stop"
+}
+
+status_all() {
+  echo "== Trang thai =="
+  for name in extractor detect; do
+    local pidfile="$RUN_DIR/$name.pid"
+    if is_running "$pidfile"; then
+      echo "$name : RUNNING (pid $(cat "$pidfile"))"
+    else
+      echo "$name : STOPPED"
+    fi
+  done
+  if tcpdump_running; then
+    echo "tcpdump : RUNNING ($IFACE)"
+  else
+    echo "tcpdump : STOPPED"
+  fi
+
+  echo
+  echo "== Pcap moi =="
+  ls -lt "$PCAP_DIR" 2>/dev/null | head -n 3 || true
+  echo
+  echo "== CSV moi =="
+  ls -lt "$FLOW_DIR" 2>/dev/null | head -n 3 || true
+  echo
+  echo "== Spool =="
+  ls -lh "$SPOOL_DIR" 2>/dev/null | tail -n 3 || true
+  echo
+  echo "== Log cuoi =="
+  for name in tcpdump flow_extractor detect; do
+    echo "--- $name ---"
+    tail -n 5 "$LOG_DIR/$name.log" 2>/dev/null || echo "(chua co)"
+  done
+}
+
+logs_all() {
+  touch "$LOG_DIR/tcpdump.log" "$LOG_DIR/flow_extractor.log" "$LOG_DIR/detect.log"
+  tail -n 30 -f \
+    "$LOG_DIR/tcpdump.log" \
+    "$LOG_DIR/flow_extractor.log" \
+    "$LOG_DIR/detect.log"
+}
+
+case "${1:-}" in
+  start) start_all ;;
+  stop) stop_all ;;
+  restart) stop_all; start_all ;;
+  status) status_all ;;
+  logs) logs_all ;;
+  *) usage; exit 1 ;;
+esac

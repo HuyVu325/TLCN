@@ -1,0 +1,32 @@
+# Map each CICIDS2017 weekday to the ACTUAL relabel CSV file(s) under
+# data/cicids2017_relabel/raw/.  Filenames are never hard-coded in the code.
+#
+# Fill in the real filenames once the dataset is copied into raw/:
+#
+# days:
+#   monday:
+#     - Monday-WorkingHours.pcap_ISCX_relabel.csv
+#   tuesday:
+#     - Tuesday-WorkingHours.pcap_ISCX_relabel.csv
+#   wednesday:
+#     - Wednesday-WorkingHours.pcap_ISCX_relabel.csv
+#   thursday:
+#     - Thursday-WorkingHours.pcap_ISCX_relabel.csv
+#   friday:
+#     - Friday-WorkingHours.pcap_ISCX_relabel.csv
+#
+# Multiple files per day are allowed. A scalar value is also accepted.
+# Absolute paths and ".." are rejected. Each file may belong to one day only.
+# The keys are case-insensitive and 3-letter aliases (mon, tue, ...) work too.
+
+days:
+  monday:
+    - Monday-WorkingHours.csv
+  tuesday:
+    - Tuesday-WorkingHours.csv
+  wednesday:
+    - Wednesday-WorkingHours.csv
+  thursday:
+    - Thursday-WorkingHours.csv
+  friday:
+    - Friday-WorkingHours.csv

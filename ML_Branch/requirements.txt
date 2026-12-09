@@ -1,0 +1,11 @@
+# Python 3.10+ (developed/tested on 3.12)
+# Pinned for reproducibility of models and evaluation results.
+numpy==2.1.2
+pandas==2.2.3
+scikit-learn==1.5.2
+PyYAML==6.0.2
+joblib==1.4.2
+matplotlib==3.9.2
+elasticsearch==8.19.3
+tzdata==2025.2
+pytest==8.4.2
