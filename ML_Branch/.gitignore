@@ -29,3 +29,10 @@ data/cicids2017_relabel/pcaps/
 *.pcap
 *.pcapng
 models.bak/
+
+# Runtime captures/backups and pcaps
+data/runtime*/
+data/cicids2017_relabel/pcaps/
+*.pcap
+*.pcapng
+models.bak/
