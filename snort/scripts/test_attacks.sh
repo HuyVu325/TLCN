@@ -54,7 +54,7 @@ echo "[8/13]  Brute force: SSH    -> rule 1002001/1002002 (500 mật khẩu, t�
 SSH_WORDLIST="$(mktemp)"
 { cat "$WORDLIST"; for i in $(seq -w 1 1000); do echo "pass$i"; done; } \
     | grep -vxF "Kh0ngDoan@Duoc" | head -n 500 > "$SSH_WORDLIST"
-timeout 90 sudo hydra -t 4 -l root -P "$SSH_WORDLIST" "ssh://$TARGET" || true
+timeout 90 sudo hydra -t 16 -l root -P "$SSH_WORDLIST" "ssh://$TARGET" || true
 rm -f "$SSH_WORDLIST"
 
 echo "[9/13]  Brute force: FTP    -> rule 1002003 (530 Login incorrect)"
