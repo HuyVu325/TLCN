@@ -1,7 +1,6 @@
 # =====================================================================
-# ĐIỂM VÀO (entry point) CHO CÁC LUẬT TỰ VIẾT CỦA ĐỒ ÁN HYBRID IDS
+# LUẬT TỰ VIẾT CỦA ĐỒ ÁN HYBRID IDS
 #
-# Toàn bộ luật tự viết được include từ đây.
 # Dải SID quy ước:
 #   1000001 - 1000999 : DDoS / DoS
 #   1001001 - 1001999 : Quét cổng (Port Scan)

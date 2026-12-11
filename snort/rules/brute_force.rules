@@ -12,10 +12,10 @@
 # =====================================================================
 
 # SSH brute force: nhiều lần bắt tay SSH (banner "SSH-" do client gửi) từ cùng 1 nguồn
-alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH brute force"; flow:to_server,established; content:"SSH-", depth 4; detection_filter:track by_src,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002001; rev:2;)
+alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH brute force"; flow:to_server,established; content:"SSH-", depth 4; detection_filter:track by_src,count 20,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002001; rev:3;)
 
 # SSH: nhiều gói SYN tới cổng 22 (bắt cả khi bắt tay thất bại)
-alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH SYN flood"; flags:S; detection_filter:track by_src,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002002; rev:2;)
+alert tcp $EXTERNAL_NET any -> $HOME_NET 22 (msg:"[BruteForce] SSH SYN flood"; flags:S; detection_filter:track by_src,count 10,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002002; rev:3;)
 
 # FTP đăng nhập thất bại: server trả mã "530" ở đầu dòng (530 Login incorrect)
 alert tcp $HOME_NET 21 -> $EXTERNAL_NET any (msg:"[BruteForce] FTP login failure"; flow:from_server,established; content:"530 ", depth 4; detection_filter:track by_dst,count 5,seconds 60; classtype:attempted-admin; metadata:category brute-force; sid:1002003; rev:2;)

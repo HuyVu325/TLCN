@@ -57,7 +57,7 @@ install_snort() {
     mkdir -p /usr/local/etc/snort/rules /var/log/snort /var/log/snort/archive
     touch /var/log/snort/alert_fast.txt /var/log/snort/alert_json.txt
     chown -R snort:snort /var/log/snort
-    cp "$REPO/config/snort.lua" /usr/local/etc/snort/snort.lua
+    cp "$REPO/Config/snort.lua" /usr/local/etc/snort/snort.lua
     cp "$REPO"/rules/*.rules /usr/local/etc/snort/rules/
     chown -R snort:snort /usr/local/etc/snort
     snort --version || true
@@ -103,7 +103,7 @@ install_runtime() {
     echo "===== Shipper service ====="
     mkdir -p "$RUNTIME_DIR/scripts" "$RUNTIME_DIR/config"
     cp "$REPO/scripts/ship_to_es.py" "$RUNTIME_DIR/scripts/"
-    cp "$REPO/config/category_map.json" "$REPO/config/es_index_template.json" "$RUNTIME_DIR/config/"
+    cp "$REPO/Config/category_map.json" "$REPO/Config/es_index_template.json" "$RUNTIME_DIR/config/"
     chmod +x "$RUNTIME_DIR/scripts/ship_to_es.py"
     cp "$REPO/scripts/ids-shipper.service" /etc/systemd/system/ids-shipper.service
     systemctl daemon-reload
@@ -122,8 +122,3 @@ esac
 
 echo
 echo "================= XONG ================="
-echo "Việc cần làm tiếp:"
-echo "1) Sửa HOME_NET trong /usr/local/etc/snort/snort.lua cho khớp mạng máy này."
-echo "2) Xem tên card capture"
-echo "3) Chạy Snort live: sudo snort -c /usr/local/etc/snort/snort.lua -i <iface> -l /var/log/snort -k none"
-echo "4) Theo dõi shipper: sudo journalctl -u ids-shipper -f"

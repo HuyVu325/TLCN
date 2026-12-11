@@ -47,8 +47,15 @@ sudo nmap -sX -p 1-1024 "$TARGET" || true
 sudo nmap -sN -p 1-1024 "$TARGET" || true
 
 # --- Brute force ---
-echo "[8/13]  Brute force: SSH    -> rule 1002001/1002002"
-sudo hydra -t 4 -l root  -P "$WORDLIST" "ssh://$TARGET" || true
+echo "[8/13]  Brute force: SSH    -> rule 1002001/1002002 (500 mật khẩu, tối đa 90 s)"
+# Ngưỡng rule SSH đã tăng (tinh chỉnh benign 11/12) nên 30 mật khẩu không còn đủ.
+# Danh sách 500 mật khẩu = small.txt + mật khẩu sinh tự động; rule chỉ cần hydra
+# chạy liên tục > 60 s nên tự ngắt sau 90 s, không cần thử hết.
+SSH_WORDLIST="$(mktemp)"
+{ cat "$WORDLIST"; for i in $(seq -w 1 1000); do echo "pass$i"; done; } \
+    | grep -vxF "Kh0ngDoan@Duoc" | head -n 500 > "$SSH_WORDLIST"
+timeout 90 sudo hydra -t 4 -l root -P "$SSH_WORDLIST" "ssh://$TARGET" || true
+rm -f "$SSH_WORDLIST"
 
 echo "[9/13]  Brute force: FTP    -> rule 1002003 (530 Login incorrect)"
 sudo hydra -t 4 -l test  -P "$WORDLIST" "ftp://$TARGET" || true
@@ -62,7 +69,8 @@ for _ in $(seq 20); do
 done
 
 echo "[12/13] Brute force: Telnet -> rule 1002006 (Login incorrect)"
-sudo hydra -t 4 -l test  -P "$WORDLIST" "telnet://$TARGET" || true
+# hydra telnet hay bị treo 1 task sau khi đã thử xong -> tự ngắt sau 90 s
+timeout 90 sudo hydra -t 4 -l test  -P "$WORDLIST" "telnet://$TARGET" || true
 
 echo "[13/13] RDP connection flood -> rule 1002007 (X.224 Connection Request)"
 RDP_CR='\x03\x00\x00\x13\x0e\xe0\x00\x00\x00\x00\x00\x01\x00\x08\x00\x03\x00\x00\x00'

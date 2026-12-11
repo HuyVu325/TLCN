@@ -1,13 +1,9 @@
 ---------------------------------------------------------------------------
 -- Snort 3 configuration - Hệ thống phát hiện xâm nhập Hybrid
 -- Nhánh Signature-based: Snort 3 (DDoS/DoS, Port Scan, Brute Force)
---
--- Dựa trên khung snort.lua chính thức của snort3. Chỉ thay đổi phần
--- liên quan tới đồ án: biến mạng, vài inspector, rules và output JSON.
----------------------------------------------------------------------------
 
 ---------------------------------------------------------------------------
--- 1. Biến mạng (phải đặt TRƯỚC khi include snort_defaults.lua)
+-- 1. Biến mạng 
 ---------------------------------------------------------------------------
 -- Sơ đồ testbed (theo ảnh kiến trúc):
 --   Mạng   : 192.168.189.0/24   (switch R4 ở giữa)
@@ -16,16 +12,13 @@
 --   Victim : 192.168.189.138    (máy nạn nhân, tài sản cần bảo vệ)
 --
 -- HOME_NET chỉ gồm tài sản cần bảo vệ (Victim), EXTERNAL_NET là phần còn lại.
--- Hacker và Victim CÙNG dải /24: nếu để HOME_NET = cả /24 và EXTERNAL_NET =
--- 'any' thì rule "EXTERNAL_NET -> HOME_NET" khớp cả chiều Victim -> Hacker
--- (vd: RST/ACK Victim trả lời nmap bị báo nhầm "TCP RST flood" từ Victim).
+
 HOME_NET = '192.168.189.138'
 EXTERNAL_NET = '!$HOME_NET'
 
 -- Nạp các giá trị mặc định chính thức (biến, phân loại, wizard, ...)
 include 'snort_defaults.lua'
-
--- Ghi đè đường dẫn rules tuyệt đối (mặc định '../rules' không phù hợp)
+-- Ghi đè đường dẫn rules tuyệt đối
 RULE_PATH = '/usr/local/etc/snort/rules'
 default_variables.paths.RULE_PATH = RULE_PATH
 
@@ -33,7 +26,7 @@ default_variables.paths.RULE_PATH = RULE_PATH
 -- 2. Inspectors
 ---------------------------------------------------------------------------
 -- stream: tái hợp luồng TCP/IP/UDP/ICMP.
--- require_3whs = -1: theo dõi cả phiên TCP midstream (cần để bắt scan).
+-- require_3whs = -1: theo dõi cả phiên TCP midstream.
 stream = { require_3whs = -1 }
 stream_ip = {}
 stream_icmp = {}
@@ -79,7 +72,7 @@ appid = {}
 -- Phát hiện quét cổng (cơ chế chính cho nhóm Port Scan)
 port_scan =
 {
-    watch_ip = HOME_NET,   -- biến Lua, KHÔNG đặt trong nháy ('HOME_NET' là sai)
+    watch_ip = HOME_NET,
     protos = 'all',
     scan_types = 'all',
     include_midstream = false,
@@ -187,6 +180,9 @@ suppress =
     { gid = 129, sid = 1 },    -- stream_tcp: SYN on established
     { gid = 129, sid = 3 },    -- stream_tcp: data on stream not accepting
     { gid = 129, sid = 15 },   -- stream_tcp: reset outside window
+    -- Tinh chỉnh trên traffic benign (11/12): (ssh) payload size incorrect báo trên
+    -- 46/52 (88%) phiên SSH hợp lệ của Client -> nhiễu của inspector, không phải tấn công.
+    { gid = 128, sid = 6 },    -- ssh: payload size incorrect for the given payload
 }
 
 ---------------------------------------------------------------------------

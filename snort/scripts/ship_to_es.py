@@ -37,8 +37,14 @@ from datetime import datetime, timezone
 DEFAULT_FILE = "/var/log/snort/alert_json.txt"
 DEFAULT_ES = "http://localhost:9200"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_CATEGORY_MAP = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "config", "category_map.json"))
-DEFAULT_TEMPLATE = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "config", "es_index_template.json"))
+# Trong repo thư mục tên "Config"; khi cài (setup.sh) là /opt/hybrid-ids/config.
+_CONFIG_DIR = next(
+    (os.path.normpath(os.path.join(SCRIPT_DIR, "..", d)) for d in ("Config", "config")
+     if os.path.isdir(os.path.join(SCRIPT_DIR, "..", d))),
+    os.path.normpath(os.path.join(SCRIPT_DIR, "..", "config")),
+)
+DEFAULT_CATEGORY_MAP = os.path.join(_CONFIG_DIR, "category_map.json")
+DEFAULT_TEMPLATE = os.path.join(_CONFIG_DIR, "es_index_template.json")
 
 
 def now_iso():

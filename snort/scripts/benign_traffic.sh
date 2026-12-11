@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# benign_traffic.sh — sinh traffic BÌNH THƯỜNG (benign) tới máy Victim để đo báo động giả
-# (FPR) của Snort và nhánh ML. Chạy trên MÁY CLIENT riêng (không phải Hacker, không phải IDS).
-#
+# benign_traffic.sh — sinh traffic BÌNH THƯỜNG tới máy Victim để đo báo động giả
 # Mô phỏng một người dùng hợp lệ: duyệt web, đăng nhập SSH/FTP/HTTP bằng mật khẩu ĐÚNG,
 # thỉnh thoảng gõ sai mật khẩu 1 lần (như người thật), nghỉ ngẫu nhiên giữa các thao tác.
-# Mọi thao tác được ghi vào file ground-truth CSV (thời gian UTC) để tính FP/TN sau này.
 #
 # Cần cài: sudo apt-get install -y curl sshpass openssh-client iputils-ping
 # Dùng:    bash scripts/benign_traffic.sh <victim-ip> [số-phút] [low|high]
@@ -100,5 +97,4 @@ while [ "$(date +%s)" -lt "$END_TS" ]; do
 done
 
 echo
-echo "Xong. Số thao tác: $(( $(wc -l < "$GT_FILE") - 1 )), ground-truth: $GT_FILE"
-echo "Kiểm tra trên IDS: mọi alert có attacker_ip = $CLIENT_IP trong khoảng thời gian này là BÁO ĐỘNG GIẢ."
+echo "Xong"

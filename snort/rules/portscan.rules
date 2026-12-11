@@ -20,8 +20,7 @@
 #     event_filter (1 alert / 60s) trong snort.lua.
 # =====================================================================
 
-# Quét FIN: gói TCP chỉ có cờ FIN (đóng kết nối bình thường là FIN+ACK nên
-# gói FIN-only là bất thường -> ít báo động giả)
+# Quét FIN: gói TCP chỉ có cờ FIN (đóng kết nối bình thường là FIN+ACK
 alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"[PortScan] TCP FIN scan"; flags:F; classtype:attempted-recon; metadata:category port-scan; sid:1001001; rev:1;)
 
 # Quét NULL: gói TCP không bật cờ nào
