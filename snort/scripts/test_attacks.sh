@@ -2,10 +2,10 @@
 # test_attacks.sh.
 # Phủ toàn bộ rule tự viết.
 # Cần cài: sudo apt-get install -y hping3 nmap hydra apache2-utils
-# Dùng:    sudo bash scripts/test_attacks.sh <target-ip>   (mặc định: 192.168.189.161)
+# Dùng:    sudo bash scripts/test_attacks.sh <target-ip>   (mặc định: 192.168.189.138)
 set -uo pipefail
 
-TARGET="${1:-192.168.189.161}"
+TARGET="${1:-192.168.189.138}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORDLIST="$SCRIPT_DIR/wordlists/small.txt"
 

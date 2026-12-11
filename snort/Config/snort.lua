@@ -10,16 +10,16 @@
 -- 1. Biến mạng (phải đặt TRƯỚC khi include snort_defaults.lua)
 ---------------------------------------------------------------------------
 -- Sơ đồ testbed (theo ảnh kiến trúc):
---   Mạng   : 192.168.189.0/24   (switch R3 ở giữa)
+--   Mạng   : 192.168.189.0/24   (switch R4 ở giữa)
 --   Hacker : 192.168.189.139    (qua Net cloud)
---   IDS    : 192.168.189.138    (máy chạy Snort + AI)
---   Victim : 192.168.189.161    (máy nạn nhân, tài sản cần bảo vệ)
+--   IDS    : 192.168.189.174    (máy chạy Snort + AI)
+--   Victim : 192.168.189.138    (máy nạn nhân, tài sản cần bảo vệ)
 --
 -- HOME_NET chỉ gồm tài sản cần bảo vệ (Victim), EXTERNAL_NET là phần còn lại.
 -- Hacker và Victim CÙNG dải /24: nếu để HOME_NET = cả /24 và EXTERNAL_NET =
 -- 'any' thì rule "EXTERNAL_NET -> HOME_NET" khớp cả chiều Victim -> Hacker
 -- (vd: RST/ACK Victim trả lời nmap bị báo nhầm "TCP RST flood" từ Victim).
-HOME_NET = '192.168.189.161'
+HOME_NET = '192.168.189.138'
 EXTERNAL_NET = '!$HOME_NET'
 
 -- Nạp các giá trị mặc định chính thức (biến, phân loại, wizard, ...)

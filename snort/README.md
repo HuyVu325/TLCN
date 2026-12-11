@@ -23,10 +23,13 @@ snort/
 │   ├── ddos.rules              # SID 1000001 - 1000006 (6 rule)
 │   ├── portscan.rules          # SID 1001001, 1001003 (2 rule bổ trợ)
 │   └── brute_force.rules       # SID 1002001 - 1002007 (7 rule)
+├── docs/
+│   └── testbed_topology.png    # sơ đồ testbed (EVE-NG)
 └── scripts/
     ├── setup.sh                # cài trọn gói trên IDS (Snort + Elasticsearch + shipper)
     ├── setup_victim.sh         # bật dịch vụ FTP/HTTP/Telnet/RDP trên máy VICTIM
     ├── test_attacks.sh         # sinh traffic tấn công thật trên máy HACKER (hping3/nmap/hydra)
+    ├── benign_traffic.sh       # sinh traffic BÌNH THƯỜNG trên máy CLIENT (đo báo động giả)
     ├── reset_demo.sh           # dọn dữ liệu ES + log cũ trước demo
     ├── wordlists/
     │   └── small.txt           # wordlist cho hydra (brute force demo)
@@ -35,7 +38,7 @@ snort/
 ```
 
 Mỗi script chạy trên một máy khác nhau: `setup.sh` (IDS), `setup_victim.sh` (Victim),
-`test_attacks.sh` (Hacker).
+`test_attacks.sh` (Hacker), `benign_traffic.sh` (Client).
 
 ## 1. Cài đặt Snort
 
@@ -85,47 +88,56 @@ Config theo đúng khung chính thức của Snort 3: `include 'snort_defaults.l
 Phần cần chỉnh theo testbed là biến mạng:
 
 ```lua
-HOME_NET = '192.168.189.161'      -- chỉ tài sản cần bảo vệ (Victim)
+HOME_NET = '192.168.189.138'      -- chỉ tài sản cần bảo vệ (Victim)
 EXTERNAL_NET = '!$HOME_NET'       -- mọi IP còn lại (gồm Hacker)
 ```
 
 ## 3. Testbed và SPAN
 
+![Sơ đồ testbed](docs/testbed_topology.png)
+
 ```
                        +----------------+
                        |  Hacker        |  192.168.189.139
-                       |  (.139)        |
                        +-------+--------+
                                | e0
                           +----+----+
                           |  Net    |  (cloud)
                           +----+----+
                                | e1/1
-                     +---------+----------+
-                     |     Switch R3      |
-                     |  e0/1  e0/3  e0/2  |
-                     +---+-----+-----+----+
-                         |     |     |
-                      e0 |  e1 |     | e0
-                     +---+-----+--+  +-----+--------+
-                     |  IDS .138  |  | Victim .161  |
-                     | Snort + AI |  | (bị tấn công)|
-                     +------------+  +--------------+
-       e0 <-> e0/1 : quản trị (có IP .138)
-       e1 <-> e0/3 : nhận SPAN = bản sao traffic của e0/2 (không gán IP)
+                  +------------+-------------+
+                  |         Switch R4        |
+                  |  e0/1  e0/3  e0/2  e0/0  |
+                  +---+-----+-----+-----+----+
+                      |     |     |     |
+                   e0 |  e1 |  e0 |     | e0
+                  +---+-----+--+  |  +--+-----------+
+                  |  IDS .174  |  |  | Client .161  |
+                  | Snort + AI |  |  | (traffic     |
+                  +------------+  |  |  bình thường)|
+                                  |  +--------------+
+                          +-------+------+
+                          | Victim .138  |
+                          | (bị tấn công)|
+                          +--------------+
+       IDS e0 <-> e0/1 : quản trị (có IP .174)
+       IDS e1 <-> e0/3 : nhận SPAN = bản sao traffic của e0/2 (không gán IP)
                   Mạng: 192.168.189.0/24
 ```
 
-| Card trên IDS | Cổng R3 | Vai trò |
+| Card trên IDS | Cổng R4 | Vai trò |
 |---|---|---|
-| `e0` (192.168.189.138) | `e0/1` | Quản trị: SSH, Elasticsearch, Kibana |
+| `e0` (Linux: `ens3`, 192.168.189.174) | `e0/1` | Quản trị: SSH, Elasticsearch, Kibana |
 | `e1` (Linux: `ens4`, không gán IP) | `e0/3` | Capture: nhận bản sao SPAN; Snort và tcpdump (nhánh ML) nghe ở đây |
 
-| Máy | IP | Vai trò |
-|-----|----|---------|
-| Hacker | 192.168.189.139 | Sinh traffic tấn công |
-| IDS | 192.168.189.138 | Chạy Snort + mô hình AI |
-| Victim | 192.168.189.161 | Máy nạn nhân, tài sản cần bảo vệ |
+| Máy | IP | Cổng R4 | Vai trò |
+|-----|----|---------|---------|
+| Hacker | 192.168.189.139 | `e1/1` (qua Net cloud) | Sinh traffic tấn công (`test_attacks.sh`) |
+| IDS | 192.168.189.174 | `e0/1` + `e0/3` | Chạy Snort + mô hình AI |
+| Victim | 192.168.189.138 | `e0/2` | Máy nạn nhân, tài sản cần bảo vệ (`HOME_NET`) |
+| Client | 192.168.189.161 | `e0/0` | Người dùng hợp lệ, sinh traffic bình thường (`benign_traffic.sh`) để đo báo động giả |
+
+Lưu ý: IP `.161` trước đây là Victim, nay là Client; Victim đổi thành `.138`.
 
 Switch cấu hình port mirroring để nhân bản traffic cho IDS:
 
@@ -138,7 +150,10 @@ monitor session 1 destination interface Et0/3   ! cổng cắm máy IDS (nhận 
 - Mirror mặc định cả 2 chiều (rx+tx) → IDS thấy đủ request/response.
 - Card capture không gán IP; card quản trị `e0` (Et0/1) tách riêng.
 - Nguồn SPAN chỉ có Et0/2 (Victim) → IDS chỉ thấy traffic vào/ra Victim. Tấn công
-  nhắm máy khác (kể cả chính IDS) không được giám sát.
+  nhắm máy khác (kể cả chính IDS) không được giám sát. Traffic Client → Victim và
+  Hacker → Victim đều đi qua Et0/2 nên đều được nhân bản.
+- Ground-truth phân biệt theo IP nguồn: alert có `attacker_ip` = `.139` là tấn công
+  thật; alert có `attacker_ip` = `.161` (Client) là **báo động giả**.
 - Switch vẫn phát multicast/broadcast ra Et0/2 (vd IGMP từ `.1`), nên IDS thấy cả
   traffic nền này; các alert nhiễu từ nó đã được `suppress`.
 - Nhánh ML dùng cùng card capture đó cho `tcpdump -w` ghi pcap xoay vòng; Snort và tcpdump đọc song song được.
@@ -231,12 +246,12 @@ sudo tail -f /var/log/snort/alert_json.txt     # dạng JSON
 Để phủ **đủ 15 rule**, bật dịch vụ trên Victim trước, rồi tấn công từ Hacker:
 
 ```bash
-# Trên VICTIM (.161): bật FTP/HTTP/Telnet/RDP + tạo user mồi
+# Trên VICTIM (.138): bật FTP/HTTP/Telnet/RDP + tạo user mồi
 sudo bash scripts/setup_victim.sh
 
 # Trên HACKER (.139): tấn công toàn bộ (flood + quét cổng + brute force dịch vụ)
 sudo apt-get install -y hping3 nmap hydra apache2-utils
-sudo bash scripts/test_attacks.sh 192.168.189.161
+sudo bash scripts/test_attacks.sh 192.168.189.138
 ```
 
 `test_attacks.sh` chạy 13 bước: SYN/RST/ICMP/UDP/DNS/HTTP-GET flood → quét cổng
@@ -293,9 +308,9 @@ Ví dụ một document:
 ```json
 {"@timestamp": "2026-12-09T02:36:17.830662Z", "category": "brute-force",
  "msg": "[BruteForce] FTP login failure", "gid": 1, "sid": 1002003,
- "src_ip": "192.168.189.161", "src_port": 21, "dst_ip": "192.168.189.139", "dst_port": 56180, "proto": "TCP",
+ "src_ip": "192.168.189.138", "src_port": 21, "dst_ip": "192.168.189.139", "dst_port": 56180, "proto": "TCP",
  "direction": "S2C", "attacker_ip": "192.168.189.139", "attacker_port": 56180,
- "target_ip": "192.168.189.161", "target_port": 21, "raw": {"...": "JSON gốc của Snort"}}
+ "target_ip": "192.168.189.138", "target_port": 21, "raw": {"...": "JSON gốc của Snort"}}
 ```
 
 `scripts/ship_to_es.py` chỉ dùng thư viện chuẩn Python (không cần `requests`). Chỉ cần
@@ -337,7 +352,7 @@ log alert cũ, và đảm bảo `ids-shipper` đang chạy.
 
 ### 7.2 Chạy Snort live + tấn công từ máy Hacker
 
-Trên **IDS (.138)** — chạy Snort LIVE để bắt traffic từ cổng SPAN, ghi alert vào
+Trên **IDS (.174)** — chạy Snort LIVE để bắt traffic từ cổng SPAN, ghi alert vào
 `/var/log/snort`:
 
 ```bash
@@ -349,7 +364,7 @@ sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
 - `-k none`: bỏ kiểm tra checksum.
 - Muốn chạy nền thêm `-D`.
 
-Trên **Victim (.161)** — bật dịch vụ để phủ các rule FTP/HTTP/Telnet/RDP (1 lần):
+Trên **Victim (.138)** — bật dịch vụ để phủ các rule FTP/HTTP/Telnet/RDP (1 lần):
 
 ```bash
 sudo bash scripts/setup_victim.sh
@@ -358,7 +373,22 @@ sudo bash scripts/setup_victim.sh
 Trên **Hacker (.139)** — sinh tấn công thật (flood → quét cổng → brute force dịch vụ):
 
 ```bash
-sudo bash scripts/test_attacks.sh 192.168.189.161
+sudo bash scripts/test_attacks.sh 192.168.189.138
+```
+
+Trên **Client (.161)** — sinh traffic bình thường để đo báo động giả (chạy riêng, không
+chạy cùng lúc với tấn công):
+
+```bash
+sudo apt-get install -y curl sshpass openssh-client
+bash scripts/benign_traffic.sh 192.168.189.138 30 low    # 30 phút, nhịp người dùng thường
+bash scripts/benign_traffic.sh 192.168.189.138 15 high   # 15 phút, nhịp admin bận
+```
+
+Ground-truth ghi ở `scripts/benign_logs/benign_<thời gian>.csv`. Mọi alert có
+`attacker_ip` = `192.168.189.161` là báo động giả:
+```bash
+curl -s "http://localhost:9200/ids-alerts-*/_count?q=attacker_ip:192.168.189.161"
 ```
 
 Alert ghi vào `/var/log/snort/alert_json.txt`, shipper tự đẩy lên ES. Xem alert thô:
@@ -389,7 +419,7 @@ curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: applicati
 curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
 {"size":0,"aggs":{"theo_sid":{"terms":{"field":"sid","size":30}}}}' | python3 -m json.tool
 
-# kẻ tấn công / mục tiêu — kỳ vọng chỉ có 192.168.189.139 -> 192.168.189.161
+# kẻ tấn công / mục tiêu — kỳ vọng chỉ có 192.168.189.139 -> 192.168.189.138
 curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: application/json' -d '
 {"size":0,"aggs":{"attacker":{"terms":{"field":"attacker_ip"}},"target":{"terms":{"field":"target_ip"}}}}' | python3 -m json.tool
 ```
@@ -397,7 +427,7 @@ curl -s "http://localhost:9200/ids-alerts-*/_search" -H 'Content-Type: applicati
 `_cat/indices` có thể báo `docs.count` thấp hơn `_count` vài phút đầu (ES chưa gộp
 segment) — không phải mất dữ liệu.
 
-Kết quả mong đợi (đã kiểm chứng 09/12): **17 alert** — ddos 6 / port-scan 4 /
+Kết quả mong đợi (đã kiểm chứng lại 11/12 trên testbed mới): **17 alert** — ddos 6 / port-scan 4 /
 brute-force 7, **không có `unknown`**; 17 sid khác nhau (15 rule custom + `122:1` +
 `116:401`), mỗi sid 1 alert; `attacker_ip` chỉ có `192.168.189.139`. Mỗi document có
 5-tuple gốc + `attacker_*`/`target_*` + `category`. Nếu có Kibana, mở

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup_victim.sh — bật các dịch vụ trên MÁY VICTIM (.161) để kiểm chứng các rule
+# setup_victim.sh — bật các dịch vụ trên MÁY VICTIM (.138) để kiểm chứng các rule
 # brute force / HTTP còn lại: FTP(1002003), HTTP 401(1002005), Telnet(1002006),
 # RDP(1002007), HTTP GET flood(1000006). Ubuntu 22.04.
 #
