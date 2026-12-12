@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Runtime CICFlowMeter timestamps are UTC (Engelen 4.0).  The
+# dataset.source_timezone in config.yaml only describes CICIDS2017 and must
+# not be used for runtime data.  Override for extractors that emit local time:
+#   IDS_RUNTIME_TIMEZONE=Asia/Ho_Chi_Minh ./idsctl start
+export IDS_RUNTIME_TIMEZONE="${IDS_RUNTIME_TIMEZONE:-UTC}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR="$ROOT/data/runtime/state/run"
 LOG_DIR="$ROOT/logs"
@@ -20,9 +26,28 @@ DETECT_CONFIG="${DETECT_CONFIG:-$ROOT/config.yaml}"
 
 mkdir -p "$PCAP_DIR" "$FLOW_DIR" "$SPOOL_DIR" "$RUN_DIR" "$LOG_DIR"
 
+restore_tty() {
+  # sudo with use_pty can leave the invoking terminal in raw mode (no echo,
+  # no CR on LF).  Restore it so the shell prompt behaves normally again.
+  if [ -t 0 ]; then
+    stty sane 2>/dev/null || true
+  fi
+}
+
+if [ -t 0 ]; then
+  trap restore_tty EXIT
+fi
+
 usage() {
-  echo "Usage: $0 {start|stop|restart|status|logs}"
-  echo "  IFACE=eth1 $0 start"
+  cat <<EOF
+Usage: $0 {start|stop|restart|status|logs}
+
+  IFACE=ens4 $0 start   # bat pipeline (tcpdump + flow_extractor + detect)
+  $0 status             # trang thai ngan gon
+  $0 logs               # theo doi log (Ctrl-C chi dung xem, pipeline van chay)
+  $0 stop
+  $0 restart
+EOF
 }
 
 need() {
@@ -60,10 +85,72 @@ tcpdump_running() {
   pgrep -f "tcpdump -i $IFACE" >/dev/null 2>&1
 }
 
-stop_all() {
-  local stopped=0
+latest_file() {  # dir pattern
+  local dir="$1" pattern="$2" f
+  f="$(ls -1t "$dir"/$pattern 2>/dev/null | head -n 1 || true)"
+  if [ -n "$f" ]; then
+    printf '%s\n' "${f#"$ROOT"/}"
+  else
+    printf '(chua co)\n'
+  fi
+}
+
+spool_summary() {
+  local n size
+  n="$(find "$SPOOL_DIR" -maxdepth 1 -type f -name 'spool_*.jsonl' 2>/dev/null \
+    | wc -l | tr -d ' ')"
+  if [ "${n:-0}" -eq 0 ]; then
+    printf '0 file'
+    return
+  fi
+  size="$(du -sh "$SPOOL_DIR" 2>/dev/null | cut -f1)"
+  printf '%s file (%s)' "$n" "${size:-?}"
+}
+
+print_summary() {
+  echo "== Pipeline =="
+
+  if tcpdump_running; then
+    printf '  %-10s %-8s %s\n' "tcpdump" "RUNNING" "iface=$IFACE"
+  else
+    printf '  %-10s %-8s\n' "tcpdump" "STOPPED"
+  fi
+
+  local name pidfile
   for name in extractor detect; do
-    local pidfile="$RUN_DIR/$name.pid"
+    pidfile="$RUN_DIR/$name.pid"
+    if is_running "$pidfile"; then
+      printf '  %-10s %-8s %s\n' "$name" "RUNNING" "pid=$(cat "$pidfile")"
+    else
+      printf '  %-10s %-8s\n' "$name" "STOPPED"
+    fi
+  done
+
+  echo
+  echo "== Du lieu moi =="
+  printf '  %-8s %s\n' "pcap" "$(latest_file "$PCAP_DIR" '*.pcap')"
+  printf '  %-8s %s\n' "csv" "$(latest_file "$FLOW_DIR" '*.csv')"
+  printf '  %-8s %s\n' "spool" "$(spool_summary)"
+
+  echo
+  printf '  %-8s %s\n' "logs" "$LOG_DIR"
+  printf '  %-8s %s\n' "xem log" "./idsctl logs"
+  printf '  %-8s %s\n' "dung" "./idsctl stop"
+}
+
+start_background() {  # name logfile command...
+  local name="$1" log="$2"
+  shift 2
+  # stdin tu /dev/null, stdout/stderr vao log: tien trinh nen khong bao gio
+  # doc/ghi terminal, nen khong the treo terminal sau khi script thoat.
+  nohup "$@" </dev/null >>"$log" 2>&1 &
+  echo "$!" > "$RUN_DIR/$name.pid"
+}
+
+stop_all() {
+  local stopped=0 name pidfile
+  for name in extractor detect; do
+    pidfile="$RUN_DIR/$name.pid"
     if is_running "$pidfile"; then
       kill "$(cat "$pidfile")" 2>/dev/null || true
       stopped=1
@@ -78,8 +165,11 @@ stop_all() {
   fi
 
   if tcpdump_running; then
-    sudo -v
-    sudo pkill -f "tcpdump -i $IFACE" 2>/dev/null || true
+    # sudo -n: khong bao gio hoi mat khau giua chung
+    if ! sudo -n true 2>/dev/null; then
+      sudo -v
+    fi
+    sudo -n pkill -f "[t]cpdump -i $IFACE" 2>/dev/null || true
     stopped=1
   fi
   rm -f "$RUN_DIR/tcpdump.pid"
@@ -94,86 +184,88 @@ stop_all() {
 start_all() {
   preflight
   need tcpdump
+  need setsid
+  need sudo
   ip link show "$IFACE" >/dev/null 2>&1 || {
     echo "Khong thay interface $IFACE" >&2
     exit 1
   }
 
   if tcpdump_running || python_running; then
-    echo "Pipeline dang chay. Dung '$0 stop' hoac '$0 restart'." >&2
+    echo "Pipeline dang chay. Dung './idsctl stop' hoac './idsctl restart'." >&2
     exit 1
   fi
 
+  # Phong truong hop terminal dang bi raw mode tu lan chay truoc: phai tra
+  # lai echo/onlcr truoc khi sudo hoi mat khau, neu khong se khong thay gi.
+  restore_tty
+
+  # Hoi mat khau sudo MOT lan; cac tien trinh nen dung sudo -n de khong
+  # bao gio dung lai cho password (day la nguyen nhan hay lam terminal "treo").
+  echo "==> Kiem tra quyen sudo (nhap mat khau neu duoc hoi)"
   sudo -v
   echo "$IFACE" > "$RUN_DIR/iface"
 
   # tcpdump dung -Z "$USER": dam bao user hien tai ghi duoc thu muc pcap
-  sudo chown -R "$USER:$USER" "$PCAP_DIR" 2>/dev/null || true
+  sudo -n chown -R "$USER:$USER" "$PCAP_DIR" 2>/dev/null || true
   chmod u+rwx "$PCAP_DIR" 2>/dev/null || true
 
-  echo "==> Bat tcpdump tren $IFACE"
-  nohup sudo tcpdump -i "$IFACE" -Z "$USER" -n -s 0 -U \
-    -w "$PCAP_DIR/cap_%Y%m%d_%H%M%S.pcap" -G 60 \
-    >> "$LOG_DIR/tcpdump.log" 2>&1 &
-  echo $! > "$RUN_DIR/tcpdump.pid"
-
-  sleep 1
-
-  echo "==> Bat flow_extractor"
-  PYTHONUNBUFFERED=1 nohup "$PY" "$ROOT/src/flow_extractor.py" \
-    --config "$EXTRACT_CONFIG" >> "$LOG_DIR/flow_extractor.log" 2>&1 &
-  echo $! > "$RUN_DIR/extractor.pid"
-
-  echo "==> Bat detect"
-  PYTHONUNBUFFERED=1 nohup "$PY" "$ROOT/src/detect.py" \
-    --config "$DETECT_CONFIG" >> "$LOG_DIR/detect.log" 2>&1 &
-  echo $! > "$RUN_DIR/detect.pid"
-
-  sleep 2
-  echo
-  status_all
-  echo
-  echo "Logs : $LOG_DIR"
-  echo "Theo doi: $0 logs"
-  echo "Dung   : $0 stop"
-}
-
-status_all() {
-  echo "== Trang thai =="
-  for name in extractor detect; do
-    local pidfile="$RUN_DIR/$name.pid"
-    if is_running "$pidfile"; then
-      echo "$name : RUNNING (pid $(cat "$pidfile"))"
-    else
-      echo "$name : STOPPED"
-    fi
-  done
-  if tcpdump_running; then
-    echo "tcpdump : RUNNING ($IFACE)"
-  else
-    echo "tcpdump : STOPPED"
+  echo "==> tcpdump tren $IFACE"
+  # sudo chi song trong thoi gian rat ngan (chay sh roi thoat).  tcpdump
+  # duoc setsid tach khoi terminal => sudo/pty khong the giu tty o raw mode
+  # suot thoi gian pipeline chay.  Log do user mo (khong phai root) de file
+  # van thuoc quyen user.
+  if ! sudo -n env \
+    IDS_IFACE="$IFACE" IDS_USER="$USER" IDS_PCAP_DIR="$PCAP_DIR" \
+    sh -c 'setsid tcpdump -i "$IDS_IFACE" -Z "$IDS_USER" -n -s 0 -U -w "$IDS_PCAP_DIR/cap_%Y%m%d_%H%M%S.pcap" -G 60 </dev/null &' \
+    >>"$LOG_DIR/tcpdump.log" 2>&1
+  then
+    echo "!! Khong khoi dong duoc tcpdump (sudo -n that bai?). Xem $LOG_DIR/tcpdump.log" >&2
+    exit 1
   fi
 
+  echo "==> flow_extractor"
+  start_background extractor "$LOG_DIR/flow_extractor.log" \
+    env PYTHONUNBUFFERED=1 "$PY" "$ROOT/src/flow_extractor.py" \
+    --config "$EXTRACT_CONFIG"
+
+  echo "==> detect"
+  start_background detect "$LOG_DIR/detect.log" \
+    env PYTHONUNBUFFERED=1 "$PY" "$ROOT/src/detect.py" \
+    --config "$DETECT_CONFIG"
+
+  sleep 2
+  restore_tty
   echo
-  echo "== Pcap moi =="
-  ls -lt "$PCAP_DIR" 2>/dev/null | head -n 3 || true
-  echo
-  echo "== CSV moi =="
-  ls -lt "$FLOW_DIR" 2>/dev/null | head -n 3 || true
-  echo
-  echo "== Spool =="
-  ls -lh "$SPOOL_DIR" 2>/dev/null | tail -n 3 || true
-  echo
-  echo "== Log cuoi =="
-  for name in tcpdump flow_extractor detect; do
-    echo "--- $name ---"
-    tail -n 5 "$LOG_DIR/$name.log" 2>/dev/null || echo "(chua co)"
-  done
+  print_summary
+
+  local failed=0
+  if ! tcpdump_running; then
+    echo "!! tcpdump khong chay. Xem $LOG_DIR/tcpdump.log" >&2
+    failed=1
+  fi
+  if ! is_running "$RUN_DIR/extractor.pid"; then
+    echo "!! flow_extractor khong chay. Xem $LOG_DIR/flow_extractor.log" >&2
+    failed=1
+  fi
+  if ! is_running "$RUN_DIR/detect.pid"; then
+    echo "!! detect khong chay. Xem $LOG_DIR/detect.log" >&2
+    failed=1
+  fi
+
+  if [ "$failed" -ne 0 ]; then
+    echo
+    echo "Khoi dong that bai; dung cac tien trinh con lai." >&2
+    stop_all >/dev/null 2>&1 || true
+    exit 1
+  fi
 }
 
 logs_all() {
   touch "$LOG_DIR/tcpdump.log" "$LOG_DIR/flow_extractor.log" "$LOG_DIR/detect.log"
-  tail -n 30 -f \
+  # -F: van theo doi khi file bi xoay vong; nhieu file nen tail in header
+  # "==> ten-file <==" de de doc.
+  tail -n 20 -F \
     "$LOG_DIR/tcpdump.log" \
     "$LOG_DIR/flow_extractor.log" \
     "$LOG_DIR/detect.log"
@@ -183,7 +275,7 @@ case "${1:-}" in
   start) start_all ;;
   stop) stop_all ;;
   restart) stop_all; start_all ;;
-  status) status_all ;;
+  status) print_summary ;;
   logs) logs_all ;;
   *) usage; exit 1 ;;
 esac

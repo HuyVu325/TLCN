@@ -217,3 +217,31 @@ def test_detect_with_window_model(tmp_path):
         assert body["detector"].startswith("isolation_forest_window_")
         assert body["src_ip"]
         assert body["is_anomaly"] is True
+
+
+def test_detect_parses_runtime_timestamps_as_utc(tmp_path, monkeypatch):
+    """CICFlowMeter runtime timestamps are UTC, not dataset.source_timezone."""
+    monkeypatch.setenv("IDS_RUNTIME_TIMEZONE", "UTC")
+    config = _project(tmp_path)
+    flows_dir = config.resolve_path("paths.runtime_flows_dir")
+    flows_dir.mkdir(parents=True, exist_ok=True)
+
+    frame = synthetic_flows(12, seed=77, labels={"BENIGN": 12}, day="monday")
+    frame["Timestamp"] = "11/12/2026 10:19:54"
+    path = flows_dir / "runtime-utc.csv"
+    write_runtime_style_csv(frame, path)
+    stamp = time.time() - 3600
+    os.utime(path, (stamp, stamp))
+
+    writer = _writer(config)
+    results = detect_once(config, writer=writer)
+    assert [result["status"] for result in results] == ["success"]
+
+    flow_docs = [
+        body for key, body in writer._client.docs.items()
+        if key[0].startswith("ids-ml-flows-")
+    ]
+    assert len(flow_docs) == 12
+    assert {body["flow_start_time"] for body in flow_docs} == {
+        "2026-12-11T10:19:54Z"
+    }

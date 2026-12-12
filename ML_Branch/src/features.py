@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -1275,3 +1276,76 @@ def timestamp_settings_from_config(config: Any) -> TimestampSettings:
     )
     settings.validate()
     return settings
+
+
+# ---------------------------------------------------------------------------
+# Runtime / testbed timestamps
+# ---------------------------------------------------------------------------
+# ``dataset.source_timezone`` describes the CICIDS2017 training/evaluation
+# dataset (America/Moncton).  It must NOT be reused for runtime CICFlowMeter
+# output: the supported Engelen 4.0 build emits UTC timestamps, and the lab
+# host usually runs in a different local timezone.  ``IDS_RUNTIME_TIMEZONE``
+# overrides the timezone for runtime detection and testbed calibration/
+# evaluation without touching ``config.yaml`` (and therefore without changing
+# ``config.hash()``, which detect.py compares against the window metadata).
+
+RUNTIME_TIMEZONE_ENV = "IDS_RUNTIME_TIMEZONE"
+TESTBED_GROUND_TRUTH_TIMEZONE_ENV = "IDS_TESTBED_GROUND_TRUTH_TIMEZONE"
+DEFAULT_RUNTIME_TIMEZONE = "UTC"
+
+
+def _with_timezone(
+    base: TimestampSettings,
+    timezone: str,
+    *,
+    env_name: str,
+) -> TimestampSettings:
+    timezone = timezone.strip()
+    if not timezone:
+        return base
+    settings = TimestampSettings(
+        source_timezone=timezone,
+        dayfirst=base.dayfirst,
+        formats=base.formats,
+        ambiguous=base.ambiguous,
+    )
+    try:
+        settings.validate()
+    except TimestampError as exc:
+        raise TimestampError(
+            f"Invalid {env_name}={timezone!r}: {exc}"
+        ) from exc
+    return settings
+
+
+def runtime_timestamp_settings_from_config(config: Any) -> TimestampSettings:
+    """Timestamp settings for CICFlowMeter runtime/testbed flow CSVs.
+
+    The training config's ``dataset.source_timezone`` is intentionally NOT
+    used here.  Runtime timestamps are interpreted in
+    ``IDS_RUNTIME_TIMEZONE`` (default ``UTC``) and then converted to UTC by
+    ``parse_timestamps``.  Set the variable to the extractor's timezone if a
+    different CICFlowMeter build writes local time instead of UTC.
+    """
+    base = timestamp_settings_from_config(config)
+    timezone = os.environ.get(RUNTIME_TIMEZONE_ENV, DEFAULT_RUNTIME_TIMEZONE)
+    return _with_timezone(base, timezone, env_name=RUNTIME_TIMEZONE_ENV)
+
+
+def ground_truth_timestamp_settings_from_config(
+    config: Any,
+) -> TimestampSettings:
+    """Timestamp settings for naive ground-truth times in testbed evaluation.
+
+    Defaults to the runtime timezone so flows and ground truth share one
+    clock.  ``IDS_TESTBED_GROUND_TRUTH_TIMEZONE`` overrides it when the
+    ground truth was recorded in a different timezone (ISO-8601 values with
+    ``Z``/offset are always absolute and ignore this setting).
+    """
+    base = runtime_timestamp_settings_from_config(config)
+    timezone = os.environ.get(TESTBED_GROUND_TRUTH_TIMEZONE_ENV)
+    if timezone is None:
+        return base
+    return _with_timezone(
+        base, timezone, env_name=TESTBED_GROUND_TRUTH_TIMEZONE_ENV
+    )
