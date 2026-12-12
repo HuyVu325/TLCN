@@ -48,7 +48,7 @@ from src.features import (
     parse_timestamp_column,
     preprocessor_settings_from_config,
     read_flow_csv,
-    timestamp_settings_from_config,
+    runtime_timestamp_settings_from_config,
 )
 from src.labels import LabelError, label_taxonomy_from_config
 from src.logging_utils import setup_logging
@@ -133,9 +133,10 @@ def split_testbed_benign(
     )
     if frame.empty:
         raise CalibrateError("No benign rows remain in the testbed CSV")
+    timestamp_settings = runtime_timestamp_settings_from_config(config)
     timestamps = parse_timestamp_column(
         frame,
-        settings=timestamp_settings_from_config(config),
+        settings=timestamp_settings,
         source=str(source),
     )
     order = timestamps.sort_values(kind="mergesort").index.to_numpy()
@@ -170,6 +171,7 @@ def split_testbed_benign(
         "schema_version": 1,
         "created_at_utc": utc_now_iso(),
         "config_hash": config.hash(),
+        "runtime_timezone": timestamp_settings.source_timezone,
         "source": {
             "file": _relative(source, config.root),
             "sha256": sha256_file(source),
@@ -277,11 +279,12 @@ def calibrate_threshold(
         raise CalibrateError(
             "config context settings do not match the trained model feature list"
         )
+    timestamp_settings = runtime_timestamp_settings_from_config(config)
     enriched = frame
     if context_settings.enabled:
         timestamps = parse_timestamp_column(
             frame,
-            settings=timestamp_settings_from_config(config),
+            settings=timestamp_settings,
             source=str(calibrate_path),
         )
         context = compute_context_features(
@@ -317,6 +320,7 @@ def calibrate_threshold(
         "score_stats": stats,
         "config_hash": config.hash(),
         "model_version": bundle.model_version,
+        "runtime_timezone": timestamp_settings.source_timezone,
     }
     history = list(metadata.get("threshold_history", []))
     history.append(history_entry)
@@ -337,6 +341,7 @@ def calibrate_threshold(
         "updated_at_utc": history_entry["updated_at_utc"],
         "config_hash": config.hash(),
         "model_version": bundle.model_version,
+        "runtime_timezone": timestamp_settings.source_timezone,
         "model_path": _relative(bundle_path, config.root),
         "metadata_path": _relative(metadata_path, config.root),
         "previous_threshold": old_threshold,

@@ -311,6 +311,22 @@ extractor:
 - `flow_extractor.py` dùng `config.extract.yaml`
 - `detect.py`, `evaluate_windows.py`, `audit.py` dùng `config.yaml` gốc.
 
+**Timezone runtime tách khỏi timezone dataset.** `dataset.source_timezone:
+America/Moncton` chỉ mô tả CICIDS2017 (dùng cho train/evaluate/audit). Dữ liệu
+CICFlowMeter runtime và testbed được parse theo biến môi trường
+`IDS_RUNTIME_TIMEZONE` (mặc định `UTC`; `idsctl` tự export). CICFlowMeter
+Engelen 4.0 ghi timestamp UTC, nên để mặc định; nếu dùng build ghi giờ local thì
+đặt `IDS_RUNTIME_TIMEZONE=Asia/Ho_Chi_Minh` (hoặc IANA zone của máy). Khi chạy
+tay `detect.py`/`calibrate.py`/`evaluate.py --dataset testbed`, export biến này
+trước. Ground truth testbed ghi giờ local khác với flow thì đặt thêm
+`IDS_TESTBED_GROUND_TRUTH_TIMEZONE`; thời gian ISO-8601 có `Z`/offset luôn được
+hiểu là tuyệt đối.
+
+Document ML đã ghi trước khi cấu hình timezone đúng vẫn mang `flow_start_time`
+lệch; muốn sửa dữ liệu cũ phải xóa index `ids-ml-*` + reset state
+`data/runtime/state/processed_csv.json` rồi chạy lại (vì `_id` phụ thuộc
+`flow_start_time`, ghi lại sẽ tạo document mới chứ không ghi đè).
+
 Nếu muốn dùng một file duy nhất, sửa `config.yaml` rồi **train lại** để
 metadata/window metadata có `config_hash` mới.
 
@@ -441,6 +457,7 @@ SHA-256(`flow_id|flow_start_time|model_version`). Document có `@timestamp`,
 | Threshold khi runtime | flow threshold đọc từ `model.joblib`; calibrate cập nhật model + metadata; window thresholds trong `window_model.joblib` |
 | Window FPR | 1.684% trên benign windows; không dùng thay flow FPR |
 | Cấu hình runtime | `config.extract.yaml` cho extractor; `config.yaml` cho detect (giữ `config_hash`) |
+| Timezone runtime | `IDS_RUNTIME_TIMEZONE` (mặc định `UTC`); `dataset.source_timezone` chỉ cho CICIDS2017 |
 | Môi trường lab | Ubuntu 22.04.5 trên EVE-NG; `idsctl`; interface `ens4` |
 | Elasticsearch ở lab | chưa cài; spool JSONL; `resend_spool()` khi có ES |
 

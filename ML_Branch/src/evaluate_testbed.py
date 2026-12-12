@@ -43,7 +43,8 @@ from src.features import (
     ignored_columns_from_config,
     parse_timestamp_column,
     read_flow_csv,
-    timestamp_settings_from_config,
+    runtime_timestamp_settings_from_config,
+    ground_truth_timestamp_settings_from_config,
 )
 from src.reporting import markdown_table, update_auto_section, utc_now_iso, write_json_atomic
 from src.schema import CANONICAL_FEATURES, LABEL_COLUMN
@@ -246,7 +247,7 @@ def _score_testbed_flows(
     )
     all_timestamps = parse_timestamp_column(
         frame,
-        settings=timestamp_settings_from_config(ctx.config),
+        settings=runtime_timestamp_settings_from_config(ctx.config),
         source=str(flows_path),
     )
     working = frame
@@ -374,7 +375,8 @@ def evaluate_testbed(
     if split.get("overlap") is True:
         raise TestbedEvaluationError("Split artifact reports overlapping periods")
 
-    settings = timestamp_settings_from_config(config)
+    runtime_settings = runtime_timestamp_settings_from_config(config)
+    settings = ground_truth_timestamp_settings_from_config(config)
     intervals = load_ground_truth(
         gt_path, settings, config.get("testbed.attack_type_mapping", {}) or {}
     )
@@ -505,6 +507,8 @@ def evaluate_testbed(
             "ambiguous_in_window": window_ambiguous,
             "calibrate_flows_excluded": calibrate_excluded,
             "margin_seconds": margin,
+            "runtime_timezone": runtime_settings.source_timezone,
+            "ground_truth_timezone": settings.source_timezone,
             "method": "interval + either-direction IP match; boundary margin -> AMBIGUOUS",
         },
         "heldout_benign": heldout_info,

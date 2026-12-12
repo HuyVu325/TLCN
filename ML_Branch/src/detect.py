@@ -51,7 +51,7 @@ from src.features import (
     normalize_protocol,
     parse_timestamp_column,
     read_flow_csv,
-    timestamp_settings_from_config,
+    runtime_timestamp_settings_from_config,
 )
 from src.labels import LabelError
 from src.logging_utils import setup_logging
@@ -134,6 +134,10 @@ def load_runtime_context(config: Config) -> RuntimeContext:
             },
         )
 
+    # Validate IDS_RUNTIME_TIMEZONE early; runtime timestamps are parsed with
+    # it instead of dataset.source_timezone (CICIDS2017-only setting).
+    runtime_timestamp_settings_from_config(config)
+
     runtime_version = config.get("extractor.version")
     trained_version = metadata.get("extractor_version")
     warnings: list[str] = []
@@ -203,7 +207,7 @@ def _align_and_validate(
     meta = frame.loc[X.index].copy()
     timestamps = parse_timestamp_column(
         meta,
-        settings=timestamp_settings_from_config(ctx.config),
+        settings=runtime_timestamp_settings_from_config(ctx.config),
         source=source,
     )
     duration = pd.to_numeric(meta["Flow Duration"], errors="coerce")
@@ -427,7 +431,7 @@ def detect_file(
     if ctx.context_settings.enabled:
         all_timestamps = parse_timestamp_column(
             frame,
-            settings=timestamp_settings_from_config(ctx.config),
+            settings=runtime_timestamp_settings_from_config(ctx.config),
             source=str(file_path),
         )
         context = compute_context_features(
@@ -546,6 +550,9 @@ def detect_file(
             "es_write_ms": round(es_write_ms, 3),
         },
         "warnings": list(ctx.warnings),
+        "runtime_timezone": runtime_timestamp_settings_from_config(
+            ctx.config
+        ).source_timezone,
     }
 
 
