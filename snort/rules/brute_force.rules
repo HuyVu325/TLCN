@@ -2,13 +2,6 @@
 # LUẬT PHÁT HIỆN TẤN CÔNG BRUTE FORCE
 # - Nhóm (category): brute-force
 # - Dải SID: 1002001 - 1002999
-#
-# GHI CHÚ:
-#   - detection_filter đếm SỐ LẦN khớp rule trong cửa sổ thời gian; nên rule phải
-#     khớp ~1 lần mỗi lần đăng nhập/kết nối (không khớp mọi gói của phiên).
-#   - SSH: khớp banner "SSH-" do client gửi (1 lần/kết nối).
-#   - RDP: khớp X.224 Connection Request (TPKT |03 00| + code |E0| tại offset 5).
-#   - Telnet/FTP: server gửi thông báo lỗi đăng nhập (đúng chiều from_server).
 # =====================================================================
 
 # SSH brute force: nhiều lần bắt tay SSH (banner "SSH-" do client gửi) từ cùng 1 nguồn

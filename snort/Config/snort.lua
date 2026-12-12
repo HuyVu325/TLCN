@@ -16,8 +16,8 @@
 HOME_NET = '192.168.189.138'
 EXTERNAL_NET = '!$HOME_NET'
 
--- Nạp các giá trị mặc định chính thức (biến, phân loại, wizard, ...)
 include 'snort_defaults.lua'
+
 -- Ghi đè đường dẫn rules tuyệt đối
 RULE_PATH = '/usr/local/etc/snort/rules'
 default_variables.paths.RULE_PATH = RULE_PATH
@@ -129,35 +129,33 @@ event_queue =
 }
 
 ---------------------------------------------------------------------------
--- 5b. Giới hạn số cảnh báo (chống ngập log khi flood/quét cổng)
--- detection_filter chỉ để bắt đầu báo; event_filter mới là cái giới hạn log.
--- Mỗi sid: tối đa 1 cảnh báo / 60s cho mỗi IP được theo dõi (track).
+-- Mỗi sid: tối đa 1 cảnh báo / 30s cho mỗi IP được theo dõi.
 -- Chọn track sao cho luôn đếm theo kẻ tấn công: rule chiều client->server
 -- dùng by_src; rule bắt phản hồi server->client (FTP/HTTP 401/Telnet) dùng by_dst.
 ---------------------------------------------------------------------------
 event_filter =
 {
-    -- rule custom (gid 1): mỗi loại tối đa 1 cảnh báo / 60s
-    { gid = 1, sid = 1000001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000002, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000004, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000005, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 60 },
-    { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },
-    -- brute-force: tối đa 1 cảnh báo / 60s cho mỗi kẻ tấn công
+    -- rule custom (gid 1): mỗi loại tối đa 1 cảnh báo / 30s
+    { gid = 1, sid = 1000001, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1000002, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1000003, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1000004, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1000005, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1000006, type = 'limit', track = 'by_src', count = 1, seconds = 30 },
+    { gid = 1, sid = 1001001, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    { gid = 1, sid = 1001003, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },
+    -- brute-force: tối đa 1 cảnh báo / 30s cho mỗi kẻ tấn công
     -- (rule bắt chiều server->client thì kẻ tấn công là đích -> by_dst)
-    { gid = 1, sid = 1002001, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- SSH brute force (C2S)
-    { gid = 1, sid = 1002002, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- SSH SYN (C2S)
-    { gid = 1, sid = 1002003, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- FTP 530 (S2C)
-    { gid = 1, sid = 1002004, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- HTTP login POST (C2S)
-    { gid = 1, sid = 1002005, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- HTTP 401 (S2C)
-    { gid = 1, sid = 1002006, type = 'limit', track = 'by_dst', count = 1, seconds = 60 },  -- Telnet login failure (S2C)
-    { gid = 1, sid = 1002007, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- RDP X.224 CR (C2S)
+    { gid = 1, sid = 1002001, type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- SSH brute force (C2S)
+    { gid = 1, sid = 1002002, type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- SSH SYN (C2S)
+    { gid = 1, sid = 1002003, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },  -- FTP 530 (S2C)
+    { gid = 1, sid = 1002004, type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- HTTP login POST (C2S)
+    { gid = 1, sid = 1002005, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },  -- HTTP 401 (S2C)
+    { gid = 1, sid = 1002006, type = 'limit', track = 'by_dst', count = 1, seconds = 30 },  -- Telnet login failure (S2C)
+    { gid = 1, sid = 1002007, type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- RDP X.224 CR (C2S)
     -- built-in GIỮ LẠI: XMAS (bộ bắt XMAS duy nhất) + inspector port_scan
-    { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- Nmap XMAS -> port-scan
-    { gid = 122, sid = 1,   type = 'limit', track = 'by_src', count = 1, seconds = 60 },  -- port_scan inspector
+    { gid = 116, sid = 401, type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- Nmap XMAS -> port-scan
+    { gid = 122, sid = 1,   type = 'limit', track = 'by_src', count = 1, seconds = 30 },  -- port_scan inspector
 }
 
 -- Chặn các alert decoder/preprocessor (gid 116/119/129) chỉ là "tạp" do công cụ tấn
@@ -180,15 +178,12 @@ suppress =
     { gid = 129, sid = 1 },    -- stream_tcp: SYN on established
     { gid = 129, sid = 3 },    -- stream_tcp: data on stream not accepting
     { gid = 129, sid = 15 },   -- stream_tcp: reset outside window
-    -- Tinh chỉnh trên traffic benign (11/12): (ssh) payload size incorrect báo trên
-    -- 46/52 (88%) phiên SSH hợp lệ của Client -> nhiễu của inspector, không phải tấn công.
     { gid = 128, sid = 6 },    -- ssh: payload size incorrect for the given payload
 }
 
 ---------------------------------------------------------------------------
 -- 6. Outputs / alerting
 ---------------------------------------------------------------------------
--- Log cảnh báo dạng text dễ đọc
 alert_fast =
 {
     file = true

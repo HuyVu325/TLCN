@@ -5,9 +5,6 @@ bắt 3 nhóm tấn công: **DDoS/DoS**, **Port Scanning**, **Brute Force**. Sno
 báo ra JSON, một shipper đẩy cảnh báo lên **Elasticsearch** để module Alert Correlation
 đối chiếu với nhánh Machine Learning.
 
-Trạng thái hiện tại: đã chạy thật và kiểm chứng end-to-end — Snort → `alert_json.txt`
-→ shipper → Elasticsearch (index `ids-alerts-YYYY.MM.DD`). Lần chạy `test_attacks.sh`
-gần nhất: đủ 15/15 rule.
 Môi trường kiểm chứng: **Snort 3.13.2.0**, **Elasticsearch 8.19.26**, Ubuntu 22.04.
 
 ## Cấu trúc thư mục
@@ -23,13 +20,11 @@ snort/
 │   ├── ddos.rules              # SID 1000001 - 1000006 (6 rule)
 │   ├── portscan.rules          # SID 1001001, 1001003 (2 rule bổ trợ)
 │   └── brute_force.rules       # SID 1002001 - 1002007 (7 rule)
-├── docs/
-│   └── testbed_topology.png    # sơ đồ testbed (EVE-NG)
 └── scripts/
     ├── setup.sh                # cài trọn gói trên IDS (Snort + Elasticsearch + shipper)
     ├── setup_victim.sh         # bật dịch vụ FTP/HTTP/Telnet/RDP trên máy VICTIM
     ├── test_attacks.sh         # sinh traffic tấn công thật trên máy HACKER (hping3/nmap/hydra)
-    ├── benign_traffic.sh       # sinh traffic BÌNH THƯỜNG trên máy CLIENT (đo báo động giả)
+    ├── benign_traffic.sh       # sinh traffic bình thường trên máy CLIENT (nhiều người dùng, mỗi người một IP)
     ├── reset_demo.sh           # dọn dữ liệu ES + log cũ trước demo
     ├── wordlists/
     │   └── small.txt           # wordlist cho hydra (brute force demo)
@@ -93,8 +88,6 @@ EXTERNAL_NET = '!$HOME_NET'       -- mọi IP còn lại (gồm Hacker)
 ```
 
 ## 3. Testbed và SPAN
-
-![Sơ đồ testbed](docs/testbed_topology.png)
 
 ```
                        +----------------+
@@ -174,7 +167,6 @@ amplification, HTTP GET flood. Dùng `detection_filter` để phát hiện theo 
 - XMAS scan: dùng built-in `(tcp) Nmap XMAS attack detected` (gid 116, sid 401). Gói
   XMAS midstream bị stream inspector xử lý trước nên rule custom (sid 1001002 cũ) không
   khớp được.
-- Không viết rule ACK scan riêng vì `flags:A` khớp mọi gói ACK thường → báo động giả cao; để inspector xử lý.
 
 | Kiểu quét (`test_attacks.sh`) | Bị bắt bởi |
 |---|---|
@@ -197,82 +189,20 @@ nguồn Snort (bật bằng `ips.enable_builtin_rules = true`), không có file 
 danh sách bằng `snort --list-builtin` (hoặc `snort --list-builtin port_scan`). Chỉ điều
 khiển được bằng `suppress` / `event_filter`.
 
-**Chống ngập log và nhiễu** (trong `snort.lua`). Khi flood/scan, rule và built-in báo
-*mỗi gói một alert* (demo đầu tiên: ~90k/91k alert là built-in gid 116). Đã xử lý:
-- `event_filter` (type `limit`, 1 alert/60s cho mỗi IP được theo dõi): 6 rule DDoS,
-  2 rule Port Scan, 7 rule Brute Force, built-in 116:401 và 122:1. `track` chọn theo
-  kẻ tấn công: rule chiều client → server dùng `by_src`; rule bắt phản hồi server
-  (1002003 FTP, 1002005 HTTP 401, 1002006 Telnet) dùng `by_dst`.
-- `suppress` (tắt hẳn) các built-in không phải chữ ký tấn công: 116:6, 180, 408, 414,
-  422, 423, 434, **435** (ICMP icmpenum — hping3 ICMP flood khớp nhầm, đã có rule
-  1000003), **444** (IPv4 option set — IGMP Router Alert từ `.1`), 446, 447;
-  119:260; 129:1, 3, 15; **128:6** (inspector SSH báo nhầm trên 88% phiên SSH hợp lệ — phát hiện khi chạy `benign_traffic.sh`).
-- `category_map.json`: sid custom → nhóm tương ứng; `116:401` → `port-scan`; cả gid
-  `122` → `port-scan`; còn lại fallback theo `classtype`, không khớp thì `unknown`.
-
-## 5. Chạy
-
-### Kiểm tra cấu hình
+## 5. Kiểm tra cấu hình snort
 
 ```bash
 sudo snort -c /usr/local/etc/snort/snort.lua -T
 ```
 Kỳ vọng: `Snort successfully validated the configuration (with 0 warnings)`.
 
-### Chạy live trên cổng SPAN
-```bash
-sudo snort -c /usr/local/etc/snort/snort.lua -i ens4 -l /var/log/snort -k none
-```
-Nên có `-k none` (bỏ kiểm tra checksum) vì traffic qua mirror hay bị lỗi checksum do
-offload → tránh bị bỏ gói. Muốn chạy nền thì thêm `-D`; dừng bằng
-`sudo pkill -INT -x snort`.
+## 6. Kiểm tra Elasticsearch
 
-### Xem cảnh báo
-```bash
-sudo tail -f /var/log/snort/alert_fast.txt     # dạng dễ đọc
-sudo tail -f /var/log/snort/alert_json.txt     # dạng JSON
-```
-
-### Sinh tấn công thật để test
-
-Để phủ **đủ 15 rule**, bật dịch vụ trên Victim trước, rồi tấn công từ Hacker:
-
-```bash
-# Trên VICTIM (.138): bật FTP/HTTP/Telnet/RDP + tạo user mồi
-sudo bash scripts/setup_victim.sh
-
-# Trên HACKER (.139): tấn công toàn bộ (flood + quét cổng + brute force dịch vụ)
-sudo apt-get install -y hping3 nmap hydra apache2-utils
-sudo bash scripts/test_attacks.sh 192.168.189.138
-```
-
-`test_attacks.sh` chạy 13 bước: SYN/RST/ICMP/UDP/DNS/HTTP-GET flood → quét cổng
-(SYN/FIN/XMAS/NULL) → brute force SSH/FTP/HTTP(401+POST)/Telnet/RDP. User mồi `test`
-có mật khẩu **không nằm trong wordlist** nên hydra luôn thất bại (chỉ sinh alert).
-
-## 6. Elasticsearch
-
-### 6.1 Cài Elasticsearch
-
-```bash
-sudo bash scripts/setup.sh --es
-```
-
-Script (hàm `install_es`) sẽ: thêm repo Elastic 8.x, cài `elasticsearch`, đặt
-`vm.max_map_count=262144`, ghi `/etc/elasticsearch/elasticsearch.yml` cho lab
-(single-node, `cluster.name: hybrid-ids`, tắt security, port 9200), đặt heap 1GB
-(`/etc/elasticsearch/jvm.options.d/heap.options` — giảm nếu VM ít RAM), rồi bật service.
-
-Kiểm tra:
 ```bash
 curl -s http://localhost:9200     # kỳ vọng có "You Know, for Search"
 ```
 
-Lỗi hay gặp: `max virtual memory areas ... too low` (chạy lại `sudo sysctl -w vm.max_map_count=262144`);
-`Duplicate field 'xpack.security.enabled'` (`elasticsearch.yml` có key trùng — chạy lại `setup.sh --es` để ghi đè);
-`Unable to create logs dir` (thiếu `path.data`/`path.logs`).
-
-### 6.2 Định dạng alert và shipper
+### 6.1 Định dạng alert và shipper
 
 Mỗi dòng trong `alert_json.txt` là 1 document. Shipper làm giàu thêm `@timestamp`
 (lấy từ trường `seconds` = thời điểm sự kiện, đúng cho đối chiếu theo thời gian),
@@ -321,7 +251,7 @@ curl -s "http://localhost:9200/ids-alerts-*/_count?pretty"
 curl -s "http://localhost:9200/ids-alerts-*/_search?pretty&size=1"
 ```
 
-### 6.3 Chạy shipper như service
+### 6.2 Chạy shipper như service
 
 ```bash
 sudo bash scripts/setup.sh --runtime         # cài shipper thành systemd service
@@ -368,20 +298,18 @@ Trên **Hacker (.139)** — sinh tấn công thật (flood → quét cổng → 
 sudo bash scripts/test_attacks.sh 192.168.189.138
 ```
 
-Trên **Client (.161)** — sinh traffic bình thường để đo báo động giả (chạy riêng, không
-chạy cùng lúc với tấn công):
+Trên **Client (.161)** — sinh traffic bình thường để đo báo động giả. Script chạy
+**nhiều người dùng song song, mỗi người một IP**. Script tự gắn IP phụ
+`.101–.105`:
 
 ```bash
 sudo apt-get install -y curl sshpass openssh-client
-bash scripts/benign_traffic.sh 192.168.189.138 30 low    # 30 phút, nhịp người dùng thường
-bash scripts/benign_traffic.sh 192.168.189.138 15 high   # 15 phút, nhịp admin bận
+bash scripts/benign_traffic.sh 192.168.189.138                       # mặc định: 5 người, 30 phút, mixed
 ```
 
-Ground-truth ghi ở `scripts/benign_logs/benign_<thời gian>.csv`. Mọi alert có
-`attacker_ip` = `192.168.189.161` là báo động giả:
-```bash
-curl -s "http://localhost:9200/ids-alerts-*/_count?q=attacker_ip:192.168.189.161"
-```
+Mode: `low` (nghỉ 5–20 s, người dùng thường), `high` (nghỉ 1–5 s, admin bận), `mixed`
+(người lẻ `low`, người chẵn `high`). Mỗi người một file ground-truth
+`scripts/benign_logs/benign_<thời gian>_<ip>.csv`.
 
 Alert ghi vào `/var/log/snort/alert_json.txt`, shipper tự đẩy lên ES. Xem alert thô:
 ```bash

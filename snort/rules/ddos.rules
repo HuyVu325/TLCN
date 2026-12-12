@@ -2,16 +2,6 @@
 # LUẬT PHÁT HIỆN TẤN CÔNG DDoS / DoS
 # - Nhóm (category): ddos
 # - Dải SID: 1000001 - 1000999
-#
-# GHI CHÚ QUAN TRỌNG:
-#   - detection_filter KHÔNG tự giới hạn số log (vượt ngưỡng vẫn báo tiếp các gói
-#     sau). Muốn chặn ngập log, dùng event_filter (type limit) trong snort.lua.
-#   - Ngưỡng dưới đây là giá trị khởi tạo, PHẢI tuning lại theo traffic benign.
-#   - Tách SYN flood khỏi nmap: nmap -sS -p 1-1024 gửi ~1024 gói SYN, nên đặt
-#     ngưỡng SYN ở 2000/5s (cao hơn nmap, thấp hơn nhiều so với flood thật — hping3
-#     --flood gửi hàng chục nghìn gói/giây). Một lần nmap sẽ KHÔNG kích hoạt ddos;
-#     nếu vẫn lẫn, xử lý ở Correlation: có alert gid 122 cùng cặp src->dst thì
-#     gán lại category = port-scan.
 # =====================================================================
 
 # SYN flood: rất nhiều gói SYN (không kèm ACK) dồn tới cùng một đích
